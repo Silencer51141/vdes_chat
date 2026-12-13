@@ -1,0 +1,939 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AIS 收发与差分 Viterbi · 学习手册</title><style>
+*{box-sizing:border-box}body{margin:0;color:#203d4d;background:#f3f6f6;font:16px/1.84 "Microsoft YaHei",sans-serif}
+main{display:grid;grid-template-columns:265px minmax(0,1fr);max-width:1320px;margin:auto}
+nav{padding:24px 15px;position:sticky;top:0;height:100vh;overflow:auto;font-size:14px}
+nav a{display:block;padding:4px 10px;text-decoration:none;color:#394f61;border-radius:6px}
+nav a:hover{background:#dcebe8}.part{margin-top:12px;font-weight:700;color:#007362;font-size:15px}
+header{background:#103748;color:white;border-radius:12px;padding:28px 35px;margin:18px 0}
+header strong{font-size:26px;display:block}header a{color:#a5ecda;margin-right:22px;font-size:15px}
+a{color:#027267;text-underline-offset:4px}article{background:white;padding:32px 40px;margin:18px 0;border-radius:12px}
+h1{font-size:28px;line-height:1.45;margin:8px 0 15px}h2{padding-top:18px;border-top:1px solid #d9e3e7;margin:35px 0 13px;font-size:23px}
+h3{color:#006d5f;font-size:18px;margin:25px 0 9px}h4{margin:20px 0 6px}p{margin:9px 0 15px}li{margin:6px auto}
+.eyebrow{font-size:14px;color:#007765;letter-spacing:1px;font-weight:bold}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px}
+td,th{padding:9px 12px;border-bottom:1px solid #dee6e9;line-height:1.65}th{background:#e1eeed;text-align:left;white-space:nowrap}
+tr:hover{background:#f5faf9}code{font-size:14px;padding:2px 5px;border-radius:4px;background:#eaf2f3;color:#163c51}
+pre{overflow:auto;padding:18px;background:#163649;color:#e6f2f4;border-radius:9px;font:14px/1.75 Consolas,"Microsoft YaHei",monospace}
+pre code{padding:0;color:inherit;background:transparent}summary{padding:10px 12px;font-weight:bold;cursor:pointer;background:#ecf4f5;border-radius:6px}
+details{margin:7px 0}details[open] summary{color:#006757;background:#dbeeea}pre.source{padding:15px 0;margin:6px 0 15px}
+i{font-style:normal;user-select:none;color:#96aeb8;width:58px;display:inline-block;text-align:right;padding-right:16px}
+.comment{color:#9cdfca}.source strong{color:#ffcf91}.source div:hover{background:#22495f}section{min-width:0}
+@media(max-width:900px){main{display:block}nav{position:static;height:auto;padding:10px}nav a:not(.part){display:none}nav .part{display:inline-block;margin:0}article,header{padding:20px}h1{font-size:23px}}
+@media print{nav,header{display:none}main{display:block}article{padding:0}pre{white-space:pre-wrap;overflow:visible}tr,pre{break-inside:avoid}}
+</style><main><nav><a class="part" href="#readme">01　上手与调试</a><a href="#sec1">1　第一次运行，先看一帧</a><a href="#sec2">2　怎样查看中间信号</a><a href="#sec3">3　从演示转到批量仿真</a><a href="#sec4">4　改参数时要注意什么</a><a href="#sec5">5　以函数方式调用收发机</a><a href="#sec6">6　按任务查找源码</a><a href="#sec7">7　已运行的结果</a><a href="#sec8">8　怎样读表和排查问题</a><a class="part" href="#math">02　原理与算例</a><a href="#sec9">0　先看信号怎样变化</a><a href="#sec10">1　协议边界和数字基带</a><a href="#sec11">2　CIC、实中频和信道</a><a href="#sec12">3　捕获、频偏和定时</a><a href="#sec13">4　非相干差分 Viterbi</a><a href="#sec14">5　从判决电平回到 168 位数据</a><a href="#sec15">6　验证范围</a><a class="part" href="#files">03　逐行读源码</a></nav>
+<section><header><strong>AIS 单时隙收发与差分 Viterbi</strong>
+<a href="results/trellis_demo.html">观察状态竞争 ↗</a><a href="results/report.html">查看仿真曲线 ↗</a><a href="#files">查阅代码 ↓</a></header>
+<article id="readme"><div class="eyebrow">01　上手与调试</div><h1>从 168 位数据到一帧 AIS 信号，再把它收回来</h1>
+<p>本项目用 Python 和 NumPy 模拟一帧信号从组帧、调制、实中频传输到同步、差分 Viterbi 解调及 CRC 验证的过程。建议先跟着一帧看懂输入输出，再看多帧统计。所有操作都在本地数组上进行，无需射频设备。</p>
+<p><strong>只想看代码时</strong>，从 <a href="#file0">main_ais.py</a> 的 <code>demo</code> 函数开始。<strong>准备讲解 Viterbi 时</strong>，从 <a href="#file1">main_experiment.py</a> 和 <a href="#file8">ais/teaching.py</a> 的 <code>walk_trellis</code> 开始。<strong>要直接调用收发机时</strong>，看 <a href="#file9">ais/link.py</a> 的 <code>transmit</code> 和 <code>receive</code>。</p>
+<p><a href="#math">算法说明与逐步算例</a> · <a href="results/demo_ais.txt">19 步实中频日志</a> · <a href="results/demo_viterbi.txt">分支竞争算例</a> · <a href="results/report.html">仿真图表</a> · <a href="results/trellis.csv">32 条分支</a></p>
+<h2 id="sec1">1　第一次运行，先看一帧</h2>
+<p>解压后进入同时含有 <code>main_ais.py</code> 和 <code>ais</code> 文件夹的目录。可在该目录打开 PowerShell 或 IDE 终端。需要 Python 3.10 以上版本和 NumPy。随包结果使用 Python 3.12.16 和 NumPy 2.3.5。无需安装 SciPy、Matplotlib 或额外的通信工具箱。</p>
+<pre><code class="language-sh">python --version
+python -m pip install -r requirements.txt
+python main_ais.py --demo
+python main_experiment.py --demo
+</code></pre>
+<p>若本机的 python 命令指向 Windows 应用商店，可以直接使用随附启动脚本。它先检查本机 Codex 随附的 Python，找不到时再使用系统命令。也可以给脚本加 <code>-PythonExe</code> 指向已安装 NumPy 的解释器。</p>
+<pre><code class="language-powershell">.\run.ps1 -Demo
+</code></pre>
+<p>两个演示采用同一个例子，默认种子 42、Es/N₀ 为 8 dB、时延 7.31 ms、频移 −3900 Hz、附加初相 1.7 rad。不要把演示的一帧当成 BER 曲线。如果你只想检查自己的接收模块，可直接读取 <a href="results/demo_ais.npz">已保存的低速数组</a>。</p>
+<h3>第一个入口会看到什么</h3>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>观察点</th>
+<th>这个例子的结果</th>
+<th>先问自己什么</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>01–03　生成载荷和 FCS</td>
+<td>168 + 16 = 184 位，填 4 个零后为 188 位</td>
+<td>填充零是否会改变 CRC 的输入？</td>
+</tr>
+<tr>
+<td>04–05　组帧与 NRZI</td>
+<td>256 位，起始标志下标 32，结束标志下标 228</td>
+<td>为什么填充后整个时隙仍为 256 位？</td>
+</tr>
+<tr>
+<td>06–08　GMSK</td>
+<td>2048 个复样点，33 个高斯系数</td>
+<td>幅度几乎不变，信息藏在什么地方？</td>
+</tr>
+<tr>
+<td>09–12　实中频链路</td>
+<td>发射 918398 点，观测 1376256 点，抽取后 3070 点</td>
+<td>为什么观测比发送长？</td>
+</tr>
+<tr>
+<td>13–16　同步</td>
+<td>粗起点 562，细化至约 561.229 点，估计频偏 −3897.862 Hz</td>
+<td>能否直接从第 562 点开始取 2048 点？</td>
+</tr>
+<tr>
+<td>17–19　解调与验帧</td>
+<td>分支表 252×32，验帧 ok，整帧无误位</td>
+<td>为什么只有 252 行却能恢复 256 位？</td>
+</tr>
+</tbody></table></div>
+<p>CRC 只使用填充前的原始数据。每多一个填充位，缓冲区少一个位置。GMSK 的信息在连续相位变化中。接收窗口要容纳未知到达时刻和前后噪声。整数起点会留下小数定时误差，默认用插值修正。最后，前四个上升段电平已经用于确定初态，剩余 252 个逐步判决。</p>
+<h3>第二个入口怎样说明 Viterbi</h3>
+<p>默认这一帧中，1T 判错 2 个原始数据位，2T 和联合度量均未判错。演示从联合度量的最终回溯路径中选取下标 k=43，打印两条进入状态 11 的候选路径。仅比较当步分支时，分支 27 分数较高。加入此前累计值，分支 11 以 653.51 对 614.27 胜出。这个例子说明了为什么要保留路径度量。</p>
+<p>如果使用调试器，可在 <code>ais/teaching.py</code> 的 <code>if low_total &gt;= high_total</code> 行设置条件断点 <code>step == 39 and target == 11</code>。观察 <code>low_source</code>、<code>high_source</code>、<code>history</code>、<code>low_total</code> 和 <code>high_total</code>。电平下标比表的行下标大 4，原因正是初始状态占据四位。</p>
+<h3>在浏览器中观察路径选择</h3>
+<p>打开 <a href="results/trellis_demo.html">Viterbi 逐步演示</a>，页面默认展示 k=43、目标状态 11。用左右按钮切换电平下标，或指定某个状态，观察两条入边各自的历史分、分支分和累计分。“跟随最终路径”会把目标状态切回整帧回溯实际经过的状态。它使用本项目保存的 8 dB 单帧结果，支持离线打开。</p>
+<p>要换自己的数据，先执行 <code>python main_ais.py --demo --snr 10 --out runs</code>，再执行 <code>python make_trellis_demo.py runs</code>。浏览器打开 <code>runs/trellis_demo.html</code>。默认导出的分数是联合度量，指定 <code>--mode 1T</code> 或 <code>--mode 2T</code> 后也可观察对应的网格。</p>
+<h2 id="sec2">2　怎样查看中间信号</h2>
+<p>演示文件 <code>demo_ais.txt</code>、<code>demo_viterbi.txt</code> 记录终端讲解，<code>demo_ais.npz</code> 保存数组。每次运行的文件默认写入 <code>runs/</code>。项目附带的 <code>results/</code> 作为对照，只有显式指定 <code>--out results</code> 才会覆写相应文件。完整中频长数组在程序中可见，NPZ 只保存用于检查的低速数组。</p>
+<pre><code class="language-python">import numpy as np
+
+# 自己运行过演示时，也可以把 results 改成 runs。
+with np.load(&quot;results/demo_ais.npz&quot;) as data:
+    for key in data.files:
+        print(key, data[key].shape, data[key].dtype)
+    print(&quot;起始标志&quot;, data[&quot;frame&quot;][32:40])
+    print(&quot;结束标志&quot;, data[&quot;frame&quot;][228:236])  # 仅适用于示例 K=4 的情况
+    print(&quot;第一个符号的 8 个复点&quot;, data[&quot;aligned&quot;].reshape(256, -1)[0])
+    print(&quot;两条分支当步得分&quot;, data[&quot;scores&quot;][39, [11, 27]])
+    print(&quot;整帧错误下标&quot;, np.flatnonzero(data[&quot;frame&quot;] != data[&quot;received&quot;]))
+</code></pre>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>NPZ 中的名字</th>
+<th>默认形状</th>
+<th>如何理解</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>payload、fcs、stuffed</td>
+<td>168、16、184+K</td>
+<td>依次是原始数据、校验位、带填充的受保护部分</td>
+</tr>
+<tr>
+<td>frame、levels</td>
+<td>各 256</td>
+<td>先是数据位，后是 NRZI 传输电平</td>
+</tr>
+<tr>
+<td>rect、taps、shaped</td>
+<td>2048、33、2048</td>
+<td>矩形波、高斯系数、平滑后的瞬时频率控制量</td>
+</tr>
+<tr>
+<td>base</td>
+<td>2048</td>
+<td>发送复包络，可用 <code>np.abs</code> 看模长，用 <code>np.unwrap(np.angle(...))</code> 看连续相位</td>
+</tr>
+<tr>
+<td>window、aligned</td>
+<td>3070、2048</td>
+<td>抽取后整个窗口、切帧且补偿频偏后的接收波形</td>
+</tr>
+<tr>
+<td>mode</td>
+<td>标量字符串</td>
+<td>该次运行采用的分支度量名称</td>
+</tr>
+<tr>
+<td>scores</td>
+<td>252×32</td>
+<td>每行对应一个新电平，每列对应一条分支，尚未加历史分数</td>
+</tr>
+<tr>
+<td>decided、received</td>
+<td>各 256</td>
+<td>前者与 levels 比，后者与 frame 比，别混用</td>
+</tr>
+</tbody></table></div>
+<h2 id="sec3">3　从演示转到批量仿真</h2>
+<pre><code class="language-text">main_ais.py --demo          → 展开一帧，保存讲解日志和中间样点
+main_experiment.py --demo   → 同一帧对比三种度量，逐状态检查回溯
+main_ais.py                 → 高速实波形，统计每档 BER/PER
+main_experiment.py          → 低速等效前端，配对对比三种度量和同步估计
+make_report.py runs         → 读取前两个批量入口写出的 CSV 和 JSON
+</code></pre>
+<p>小规模练习可先跑两个信噪比。以下四条命令按顺序执行。只跑演示不会产生统计 CSV。</p>
+<pre><code class="language-sh">python -m unittest discover -s tests -v
+python main_ais.py --frames 20 --snr 6 10 --workers 2
+python main_experiment.py --frames 100 --snr 6 10 --workers 2
+python make_report.py runs
+</code></pre>
+<p>打开 <code>runs/report.html</code> 可离线查看图表。要复现随包的完整八档结果，使用下列三行。两组默认种子分别为 20261213 和 20261214，默认信噪比为 4.5、6、8、9、10、12、15、20 dB。</p>
+<pre><code class="language-sh">python main_ais.py --frames 600 --workers 4 --out runs
+python main_experiment.py --frames 5000 --workers 5 --out runs
+python make_report.py runs
+</code></pre>
+<p>Windows 也可运行 <code>.\run.ps1</code> 完成测试、小规模批量仿真和报告生成。内存有限时用 <code>--workers 1</code>。每帧根据种子、信噪比和帧号派生随机数流，修改进程数不改变同一帧的随机输入。</p>
+<h2 id="sec4">4　改参数时要注意什么</h2>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>命令行或配置项</th>
+<th>默认值</th>
+<th>用途及联动关系</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>--initial</code>、<code>--first</code></td>
+<td>0、0</td>
+<td>分别控制前一电平和训练首位。两端用同一配置，模板和网格初态自动重建</td>
+</tr>
+<tr>
+<td><code>--sps</code></td>
+<td>8</td>
+<td>每符号基带点数。修改时高斯抽头数、窗口点数、模板长度和两级采样率都会变</td>
+</tr>
+<tr>
+<td><code>--bt</code>、<code>--span</code></td>
+<td>0.4、4</td>
+<td>BT 越小通常平滑越强，span 是总跨度。解调器固定 16 状态，较长记忆可能需要扩充模板</td>
+</tr>
+<tr>
+<td><code>--stages</code>、<code>--ratio</code></td>
+<td>3、448</td>
+<td>CIC 级数和倍率。降低倍率时，应先检查新实采样率能否容纳中频通带</td>
+</tr>
+<tr>
+<td><code>--if-hz</code></td>
+<td>7975000</td>
+<td>实载波频率，单位 Hz。若靠近零频或奈奎斯特频率，先核对镜像误差</td>
+</tr>
+<tr>
+<td><code>--mode</code></td>
+<td>joint</td>
+<td>实中频入口可选 1T、2T、joint。实验入口固定对比全部三种</td>
+</tr>
+<tr>
+<td><code>--snr</code></td>
+<td>8 档</td>
+<td>这里是每调制符号 Es/N₀，单位 dB。演示只接受一档</td>
+</tr>
+<tr>
+<td><code>--frames</code>、<code>--workers</code></td>
+<td>20 或 100、1</td>
+<td>前者是每档的帧数。进程数只控制并行度</td>
+</tr>
+<tr>
+<td><code>--seed</code>、<code>--out</code></td>
+<td>分入口指定、runs</td>
+<td>固定随机流和输出目录。不同配置建议写到不同目录，方便交叉比较</td>
+</tr>
+<tr>
+<td><code>Config.rate</code>、<code>Config.bandwidth</code></td>
+<td>9600、25000</td>
+<td>符号率和带内噪声总宽度。用 Python 接口调整，单位分别为 Bd、Hz</td>
+</tr>
+<tr>
+<td><code>Config.delay_min/max</code>、<code>max_cfo</code></td>
+<td>0.003、0.0117、4500</td>
+<td>实际字段为 delay_min、delay_max、max_cfo。时延用秒，频偏用 Hz</td>
+</tr>
+<tr>
+<td><code>RX_BT</code>、<code>RX_SPAN</code></td>
+<td>0.55、4</td>
+<td>在 ais/viterbi.py 中设置接收平滑，模板与收到的 IQ 都会经过它</td>
+</tr>
+</tbody></table></div>
+<p>修改示例。下列命令切换首位和初态，并看 10 dB 下的 2T 结果。</p>
+<pre><code class="language-sh">python main_ais.py --demo --snr 10 --mode 2T --initial 1 --first 1 --out runs2
+</code></pre>
+<h2 id="sec5">5　以函数方式调用收发机</h2>
+<pre><code class="language-python">import numpy as np
+from ais import Config, Channel
+from ais.frame import generate_payload
+from ais.link import transmit, receive
+from ais.channel import propagate
+
+rng = np.random.default_rng(42)
+cfg = Config(initial=1, first=0)
+p = generate_payload(rng)
+tx = transmit(p, cfg)
+ch = Channel(esn0=12, delay=0.00731, cfo=-3900, phase=1.7)
+real_samples = propagate(tx, ch, rng)
+rx = receive(real_samples, cfg, mode=&quot;joint&quot;, method=&quot;mm&quot;)
+print(tx.real_if.shape, rx.delay_s*1e3, rx.sync.cfo, rx.check.reason)
+print(&quot;256 位中错误的索引&quot;, np.flatnonzero(rx.frame != tx.frame))
+if rx.check.ok:
+    print(&quot;原始数据是否一致&quot;, np.array_equal(rx.check.payload, p))
+</code></pre>
+<p><code>tx.frame</code> 为 256 位，<code>tx.levels</code> 为 NRZI 电平，<code>tx.base</code> 为 2,048 个复数样点，<code>tx.envelope</code> 为插值后的复包络，<code>tx.real_if</code> 为实数发射波形。信道使用保留的正交分量完成频移，发射实数波形也参与运算。接收器无需发射副本。时延从接收窗口的第 0 点算起，指向 8 位上升段的第一位。</p>
+<h2 id="sec6">6　按任务查找源码</h2>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>文件</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><a href="#file2">ais/config.py</a></td>
+<td>速率、滤波、训练序列、时延搜索界限及多普勒</td>
+</tr>
+<tr>
+<td><a href="#file3">ais/frame.py</a></td>
+<td>数据生成、FCS、填充、NRZI 和帧解析</td>
+</tr>
+<tr>
+<td><a href="#file4">ais/wave.py</a></td>
+<td>矩形脉冲、高斯成形、MSK、CIC 与上下混频</td>
+</tr>
+<tr>
+<td><a href="#file5">ais/channel.py</a></td>
+<td>实中频信道、带限白噪声、低速等效前端</td>
+</tr>
+<tr>
+<td><a href="#file6">ais/sync.py</a></td>
+<td>模板、联合搜索、差分检测、M&amp;M、局部谱峰及插值</td>
+</tr>
+<tr>
+<td><a href="#file7">ais/viterbi.py</a></td>
+<td>网格、路径模板、分支度量、加比选和整帧回溯</td>
+</tr>
+<tr>
+<td><a href="#file9">ais/link.py</a></td>
+<td>transmit、receive、frontend、receive_baseband、decode</td>
+</tr>
+<tr>
+<td><a href="#file10">ais/experiment.py</a></td>
+<td>按帧配对、误包原因、置信区间、同步统计</td>
+</tr>
+<tr>
+<td><a href="#file14">tests/test_ais.py</a></td>
+<td>协议、波形、估计器、穷举对照和端到端测试</td>
+</tr>
+<tr>
+<td><a href="#file8">ais/teaching.py</a></td>
+<td>单个分支的直接计算、逐状态回溯和历史分数表</td>
+</tr>
+<tr>
+<td><a href="#file15">tests/test_teaching.py</a></td>
+<td>演示和正式接口、逐状态与向量化实现一致性检查</td>
+</tr>
+</tbody></table></div>
+<h2 id="sec7">7　已运行的结果</h2>
+<p>每档实中频 600 帧，等效链路每档 5,000 帧。两组种子不同。表中 BER 统计 168 个原始数据位，PER 包含缺标志、非法填充、长度异常、CRC 错误和未检出错包。比较列的三种度量共用每帧噪声和同步值。</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th align="right">Es/N₀ dB</th>
+<th align="right">实中频 BER</th>
+<th align="right">实中频错包</th>
+<th align="right">实中频 PER</th>
+<th align="right">配对 1T PER</th>
+<th align="right">配对 2T PER</th>
+<th align="right">配对联合 PER</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="right">4.5</td>
+<td align="right">0.036419</td>
+<td align="right">579/600</td>
+<td align="right">96.50%</td>
+<td align="right">99.90%</td>
+<td align="right">98.90%</td>
+<td align="right">96.90%</td>
+</tr>
+<tr>
+<td align="right">6</td>
+<td align="right">0.011498</td>
+<td align="right">403/600</td>
+<td align="right">67.17%</td>
+<td align="right">92.52%</td>
+<td align="right">78.02%</td>
+<td align="right">67.26%</td>
+</tr>
+<tr>
+<td align="right">8</td>
+<td align="right">0.001448</td>
+<td align="right">77/600</td>
+<td align="right">12.83%</td>
+<td align="right">33.30%</td>
+<td align="right">16.82%</td>
+<td align="right">12.32%</td>
+</tr>
+<tr>
+<td align="right">9</td>
+<td align="right">0.000357</td>
+<td align="right">22/600</td>
+<td align="right">3.67%</td>
+<td align="right">10.28%</td>
+<td align="right">5.00%</td>
+<td align="right">3.50%</td>
+</tr>
+<tr>
+<td align="right">10</td>
+<td align="right">9.921e-5</td>
+<td align="right">6/600</td>
+<td align="right">1.00%</td>
+<td align="right">2.44%</td>
+<td align="right">0.76%</td>
+<td align="right">0.56%</td>
+</tr>
+<tr>
+<td align="right">12</td>
+<td align="right">9.921e-6</td>
+<td align="right">1/600</td>
+<td align="right">0.17%</td>
+<td align="right">0.12%</td>
+<td align="right">0/5000</td>
+<td align="right">0/5000</td>
+</tr>
+<tr>
+<td align="right">15</td>
+<td align="right">0</td>
+<td align="right">0/600</td>
+<td align="right">0%</td>
+<td align="right">0/5000</td>
+<td align="right">0/5000</td>
+<td align="right">0/5000</td>
+</tr>
+<tr>
+<td align="right">20</td>
+<td align="right">0</td>
+<td align="right">0/600</td>
+<td align="right">0%</td>
+<td align="right">0/5000</td>
+<td align="right">0/5000</td>
+<td align="right">0/5000</td>
+</tr>
+</tbody></table></div>
+<p>8 dB 时配对 BER 分别为 0.004188、0.001832 和 0.001358。联合方案比单独 2T 少错 225 包，比 1T 少错 1,049 包。4.5 dB 的大部分帧虽能正确捕获，仍因数据或标志错误而无法通过验帧。12 dB 的两组结果相差一个错包，不能断言达到零误码。零错包时双侧 95% Wilson 区间的上限为 0.636%（600 帧）和 0.0768%（5,000 帧）。</p>
+<h2 id="sec8">8　怎样读表和排查问题</h2>
+<ul>
+<li><a href="results/ais_if.csv">ais_if.csv</a> 为真实采样率下逐点生成的实中频链路仿真。<a href="results/compare.csv">compare.csv</a> 为低速等效前端的同帧配对结果。<a href="results/sync.csv">sync.csv</a> 为同步算法对照。两个 JSON 文件记录运行参数。</li>
+<li><code>ber168</code> 对所有帧按发送端数据所在位置取接收硬判决，以免漏标志和去填充失败的帧从分母消失。这个位置映射只用于计分。若要统计去填充后有效载荷是否完整正确，请看 PER。误码可成对出现，尤其是单个 NRZI 电平错误造成相邻两个数据位翻转时。</li>
+<li><code>ber256</code> 比较整帧，包含已知的前四个初始电平及缓冲区。<code>start/end/stuff/length/crc/undetected</code> 按首次失败归类，其和等于 <code>packet_errors</code>。标志在固定起点和合法长度内查找，遇到提前出现的伪结束标志也归入 end。缓冲区或训练区单独出错不直接导致 PER。</li>
+<li><code>miss</code> 以时延误差达到 0.5T 为标准，独立于验帧结果。<code>*_us</code> 含失锁，<code>*_locked_us</code> 仅统计各方法锁定的帧，<code>*_hz</code> 包含全部帧，<code>*_over100</code> 是频偏绝对误差超过 100 Hz 的帧数。</li>
+<li>本项目处理一个固定窗口内已知存在的一帧。未给出纯噪声虚警率，未模拟碰撞、多径、采样钟漂移、时变多普勒或硬件量化。与真实设备互通还要统一消息字段位序、幅度包络及缓冲期行为。</li>
+</ul>
+<h3>当前版本的核验结果</h3>
+<p>相同种子和参数下重新仿真 4,800 帧完整实中频和 40,000 帧等效前端。与上一版逐字段对照，ais_if.csv、compare.csv、sync.csv、trellis.csv 均一致。单帧日志和网页仅作讲解，不额外计入这 44,800 帧。</p>
+<h3>按现象定位</h3>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>先检查哪一步</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>窗口比 256T 长</td>
+<td>这是预期行为，真正需要 256T 的变量是 aligned</td>
+</tr>
+<tr>
+<td>收发波形几乎一致，但数据完全不对</td>
+<td>先比 levels 和 decided，再比 frame 和 received，检查是否重复了 NRZI 解码</td>
+</tr>
+<tr>
+<td>时延相差约 8T</td>
+<td>核对起点定义。这里从上升段开始，训练首位比它晚 8T</td>
+</tr>
+<tr>
+<td>频移方向相反</td>
+<td>核对下变频、频偏补偿的负号，差分应使用后一个点乘早一个点的共轭</td>
+</tr>
+<tr>
+<td>验帧返回 start 或 end</td>
+<td>检查分数峰、定时和标志区域，先不要去改 CRC</td>
+</tr>
+<tr>
+<td>验帧返回 stuff 或 length</td>
+<td>检查位置和连续 1 的计数。数据与 FCS 边界不应清零计数器</td>
+</tr>
+<tr>
+<td>验帧返回 crc</td>
+<td>若无噪声仍失败，核对反射多项式、初值、FCS 位序和去填充顺序</td>
+</tr>
+<tr>
+<td>报告找不到 CSV 或 JSON</td>
+<td>检查是否两条批量命令都运行到结束、是否指定了同一个输出目录</td>
+</tr>
+<tr>
+<td>一个信噪比跑完没有错包</td>
+<td>看样本数和置信区间。少量帧无法验证极低误包率</td>
+</tr>
+</tbody></table></div>
+<p><a href="results/tests.txt">测试日志</a> 包含协议、波形、同步和教学代码的核验。若修改了某个模块，建议先执行单元测试，再运行两个演示，最后重跑需要的信噪比。</p>
+</article><article id="math"><div class="eyebrow">02　原理与算例</div><h1>AIS 单帧收发原理与逐步算例</h1>
+<p><strong>阅读建议</strong>　跟着 <a href="results/demo_ais.txt">实中频演示日志</a> 读第 1 至 3 节，再将 <a href="results/demo_viterbi.txt">分支日志</a> 和 <a href="results/trellis_demo.html">可交互网格</a> 与第 4 节并排打开。文中的单帧数字来自默认演示，统计表来自多次独立抽样。运行方法见 <a href="#readme">README</a>。</p>
+<h2 id="sec9">0　先看信号怎样变化</h2>
+<pre><code class="language-text">发射  数据位 → FCS 和填充 → 时隙位 → NRZI 电平 → 矩形脉冲
+      → 高斯滤波 → 相位积分 → 复包络 → CIC 插值 → 实数中频
+
+信道  实数中频 → 增加频移与初相 → 延迟插入带限噪声窗口
+
+接收  实数观测 → 下混频 → CIC 抽取 → 定位帧头与估计频偏
+      → 插值切帧并反向旋转 → 差分路径比较 → NRZI 电平
+      → NRZI 解码 → 找起止标志 → 去填充 → CRC 检查
+</code></pre>
+<p>这条链里有四种容易混淆的量。数据位 0/1 是想传递的内容，NRZI 电平 0/1 是调制器的输入，双极性值 ±1 控制相位向哪个方向转，复数 I+jQ 则是信号在某个时刻的坐标。判断某个模块是否正确，先确认自己正在比较同一种量。</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>记号</th>
+<th>代码</th>
+<th align="right">默认值</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Rs，T</td>
+<td>c.rate，1/c.rate</td>
+<td align="right">9600 Bd，104.167 μs</td>
+<td>描述一个线上符号的时间</td>
+</tr>
+<tr>
+<td>S</td>
+<td>c.sps</td>
+<td align="right">8</td>
+<td>一个码元在基带的样点数</td>
+</tr>
+<tr>
+<td>Fs</td>
+<td>c.fs</td>
+<td align="right">76,800 Hz</td>
+<td>基带相邻点相隔 13.0208 μs</td>
+</tr>
+<tr>
+<td>R</td>
+<td>c.ratio</td>
+<td align="right">448</td>
+<td>中频网格比基带网格密多少倍</td>
+</tr>
+<tr>
+<td>Fh</td>
+<td>c.rf</td>
+<td align="right">34,406,400 Hz</td>
+<td>中频相邻点相隔约 29.06 ns</td>
+</tr>
+<tr>
+<td>fᵢ</td>
+<td>c.if_hz</td>
+<td align="right">7,975,000 Hz</td>
+<td>混频时复本振旋转的频率</td>
+</tr>
+<tr>
+<td>k，m</td>
+<td>电平下标、码元内样点下标</td>
+<td align="right">0…255，0…7</td>
+<td>该帧中第 k 个码元的第 m 点在 kS+m</td>
+</tr>
+<tr>
+<td>K</td>
+<td>inserted</td>
+<td align="right">本例 4</td>
+<td>数据与 FCS 拼接后合计插入的零数</td>
+</tr>
+</tbody></table></div>
+<p><strong>换算练习。</strong> 一帧 256T = 26.6667 ms，对应 256×8 = 2048 个低速点。首位开始于接收窗口的第 7.31 ms，约对应第 561.408 个低速点。位置带有小数，所以“找到第 562 点”之后仍有细化空间。</p>
+<p><strong>用到的复数操作。</strong> 若 a=A exp(jα)，b=B exp(jβ)，则 a·conj(b)=AB exp(j(α−β))。共轭相乘保留相位差。取模关心两者合起来有多强，取相角关心转了多少，取实部则得到 AB cos(α−β)，相位越接近这个分数越高。去调制、估频和分支评分都依赖这一条关系。</p>
+<h2 id="sec10">1　协议边界和数字基带</h2>
+<p>本实验取 VDES 中的 AIS 单时隙链路，依据 <a href="https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.2092-1-202202-S%21%21PDF-E.pdf#page=9">ITU-R M.2092-1</a> 对 AIS 信道的说明，帧结构、调制和位填充参考 <a href="https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1371-5-201402-S%21%21PDF-E.pdf#page=26">ITU-R M.1371-5 附件 2，第 2.3、3.2.2 节</a>。未实现 VDE、ASM 的其他物理层格式。8 个零、尾部全 1、填充数上限 4、整帧连续调制及中频参数来自本次仿真要求。实际发射机的上升包络和静默缓冲期需要另外建模。</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>区域</th>
+<th align="right">起始索引，0 起算</th>
+<th align="right">长度</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>上升段，全 0</td>
+<td align="right">0</td>
+<td align="right">8</td>
+</tr>
+<tr>
+<td>训练段，首位可选</td>
+<td align="right">8</td>
+<td align="right">24</td>
+</tr>
+<tr>
+<td>起始标志 01111110</td>
+<td align="right">32</td>
+<td align="right">8</td>
+</tr>
+<tr>
+<td>数据和 FCS，联合填充</td>
+<td align="right">40</td>
+<td align="right">184 + K</td>
+</tr>
+<tr>
+<td>结束标志 01111110</td>
+<td align="right">224 + K</td>
+<td align="right">8</td>
+</tr>
+<tr>
+<td>缓冲段，全 1</td>
+<td align="right">232 + K</td>
+<td align="right">24 − K</td>
+</tr>
+</tbody></table></div>
+<ol>
+<li>输入数组是按发送时间排列的 168 个比特。如果从字节转入，采用每字节 LSB 先发。CRC-16/IBM-SDLC 使用初值 0xFFFF，反射多项式 0x8408，末尾异或 0xFFFF。FCS 低位先发。对 ASCII 串 123456789 的校验值为 0x906E，连同 FCS 后的寄存器余数为 0xF0B8。见 <a href="https://reveng.sourceforge.io/crc-catalogue/16.htm#crc.cat.crc-16-ibm-sdlc">CRC 参数目录</a>。</li>
+<li>仅在数据与 FCS 拼接后执行位填充，跨两者的连续 1 也计数。每遇五个 1 插入一个 0，接收时删除对应的 0。K 大于 4 时重新随机生成有效载荷。调用者指定的数据若超限会抛出异常，避免静默改写。该筛选改变了随机数据的分布。</li>
+<li>NRZI 遇 0 翻转、遇 1 保持，初态与训练首位分别可选。NRZI 后电平映射为 −1 和 +1。每码元重复 S=8 次形成矩形脉冲。设 t 以符号周期为单位，成形 FIR 为 h(t) ∝ exp(−2π² BT² t² / ln 2)，默认 BT=0.4，跨度 4T，33 抽头，单位直流增益。端点恒值延拓并居中卷积，抵消该 FIR 的群延迟。</li>
+<li>对成形后的频率脉冲 u 做相位累加。每点相位增量为 πu/(2S)，对应调制指数 0.5，复基带为 exp(jφ)。连续同号稳态时每符号相位变化 ±π/2。</li>
+</ol>
+<h3>1.1　用一个短例子分清三种位操作</h3>
+<p>对应 <a href="#file3">frame.py</a> 中的 crc16、stuff、nrzi_encode。CRC 添加冗余用于检错，填充避免出现与标志混淆的长串 1，NRZI 改变线上表示。接收顺序与发送相反。</p>
+<ul>
+<li><strong>CRC 位序。</strong> 默认演示载荷的校验整数为 0xC337。常见二进制书写顺序是 1100001100110111。低位先发，线上 FCS 因此为 1110110011000011。直接把十六进制格式化为 16 位字符串会得到相反的顺序。</li>
+<li><strong>填充边界。</strong> 原始串 111110 有五个 1 和一个原始零。填充后是 1111100。接收机数到第五个 1 以后，跳过紧随的那个零，再保留最后的原始零。不能对整帧做这个操作，否则会破坏标志 01111110。</li>
+<li><strong>NRZI。</strong> 初始电平取 0。第一位是 0，所以翻到 1。第二位是 1，保持 1。依次比较相邻电平，变化记为 0，相同记为 1。</li>
+</ul>
+<pre><code class="language-text">位下标 k       0  1  2  3  4  5
+输入数据位     0  1  1  0  0  1
+变化前电平     0  1  1  1  0  1
+变化后电平     1  1  1  0  1  1
+双极性符号    +1 +1 +1 −1 +1 +1
+</code></pre>
+<h3>1.2　为什么高斯滤波在相位积分之前</h3>
+<p>对应 <a href="#file4">wave.py</a> 的 rectangular → gaussian → smooth → msk。若连续两个符号是 +1 和 −1，矩形脉冲会突然变号。平滑后，控制瞬时频率的数值逐渐从正变负。因此相位曲线会先变平，再向相反方向转动。当前码元波形也受到邻近电平的影响，这就是后面要比较整段路径的原因。</p>
+<p>默认配置下，最大稳态频率偏移量为 Rs/4 = 2400 Hz，因为每个 T 仅转四分之一圈。它是调制本身造成的变化，与信道附加的 −3900 Hz 多普勒不同。单位输入时每点转 π/16 rad，连转 8 点刚好 π/2。默认例子第一个成形样点约为 0.9956，第一点相位约为 0.1955 rad，得到 0.98095+0.19424j。取模约等于 1。</p>
+<h2 id="sec11">2　CIC、实中频和信道</h2>
+<p>低速采样率 Fs=76,800 Hz，R=448，高速采样率 Fh=34,406,400 Hz。使用三级 CIC，差分延迟为 1。令 h 为三个长度 R 的归一化矩形窗依次卷积所得的冲激响应。传递函数为</p>
+<pre><code class="language-text">H(z) = [(1 − z^(−R)) / (R(1 − z^(−1)))]^N
+</code></pre>
+<p>插值用 R·h，多相实现，抽取用 h。这样保留了 CIC 通带下垂，避免长数据浮点积分器误差。收发总群延迟 N(R−1)=1,341 个中频点，抽取第 m 点取高速卷积结果的 mR+1,341 点。发送保留完整卷积尾迹，共 918,398 个实数样点，256 个符号是输入帧时长。实中频为 I cos(2πfᵢt) − Q sin(2πfᵢt)。接收用 2 exp(−j2πfᵢt) 下变频。</p>
+<h3>2.1　小倍率算例与默认长度</h3>
+<p>如果 R=3、N=2，单级矩形窗为 [1,1,1]/3，两级卷积得到 [1,2,3,2,1]/9。插值取 3h，抽取用 h。若输入 [a,b]，插零后为 [a,0,0,b]，输出等于一份乘 a 的 3h 与一份向右移 3 点、乘 b 的 3h 叠加。程序按块做的就是这次叠加。长度 5 的对称 FIR 延迟 2 点，收发共 4 点。</p>
+<p>回到实际配置。每个 CIC 长 3×447+1=1342 点。输入共有 2048 个样点，第一个在位置 0，最后一个在 2047×448。完整卷积后得到 2047×448+1342=918398 点。若只按 2048×448 计算，得到的是名义时间长度 917504 点，差的 894 点来自滤波尾迹。</p>
+<p>接收窗口有 3072×448=1376256 个高速点。抽取每次需要覆盖完整的 1342 点窗口，故可输出 floor((1376256−1342)/448)+1=3070 个复点。这一步只扣除了已知滤波延迟，传播时延还在信号里。</p>
+<h3>2.2　时延、频偏与信噪比</h3>
+<p><strong>信道。</strong> 每帧独立均匀抽取 3–11.7 ms 时延、±4,500 Hz 频移、±π 初相。延迟四舍五入到中频样点，分辨率约 29 ns，在低速端一般是分数样点。频移和初相在帧内恒定。接收窗口固定为 40 ms，长度不透露时延。时延误差相对于量化后的真实到达时刻计算。</p>
+<p><strong>噪声归一化。</strong> 取插值后复包络总能量除以两倍的名义高速样点数得到实带通信号平均功率 P，等价于忽略双频项。功率计算不包含接收窗口的静默时间。以调制符号定义 Es，不按 168 位有效载荷分摊开销。</p>
+<pre><code class="language-text">γ = 10^(EsN0_dB/10)
+Es = P / Rs                       Rs = 9,600
+N0 = Es / γ
+实白噪声样点方差 = N0 Fh / 2
+理想带通后总噪声功率 = N0 B       B = 25,000 Hz
+</code></pre>
+<p>直接生成高采样率实白噪声经矩形带通保留的独立复高斯 DFT 系数。正频率通带为 [fᵢ−12.5 kHz, fᵢ+12.5 kHz)，负频率镜像由 irfft 构造。长度 L 的频域系数满足 E|W[k]|²=L·N0·Fh/2。这样与对有限记录的实白噪声做相同 DFT 掩模具有相同分布。题设要求限带噪声，故单独处理噪声，未对频偏信号施加额外的理想带通切边。CIC 和接收高斯滤波器还会进一步影响噪声功率。</p>
+<p><strong>8 dB 的数值核对。</strong> 本例发射功率 P≈0.49678，γ=10^0.8≈6.30957，N0≈8.202×10⁻⁶。若把整个高速奈奎斯特范围铺满白噪声，方差约为 141.09。只保留中频附近的 25 kHz 后，理论功率约为 0.20504。单帧样本功率会随机波动。这里用功率比，所以 dB 转线性用除以 10。真正给标准正态样本乘系数时，还要对方差开平方。</p>
+<p>一个常见错误是把信号功率直接除以 6.31 当作实中频噪声方差。它漏掉了采样率或带宽与符号率的关系，改变插值倍率后就会出现不合理的误码率变化。</p>
+<h3>2.3　进阶阅读，如何省去高速长数组</h3>
+<p><strong>等效前端。</strong> 实中频入口执行全部混频和抽取。配对实验入口在低速端计算同一串联滤波器的抽样输出。设 d 为中频延迟点数，D=N(R−1)，ω=2πΔf/Fh。第 k 个基带样点对第 m 个接收点的系数为</p>
+<pre><code class="language-text">R exp(j(φ₀ − 2π fᵢ d/Fh + ω kR))
+  × Σ_l h[l] h[(m−k)R + D − d − l] exp(jωl)
+</code></pre>
+<p>同时将同一批带内噪声频点乘以抽取器复频响，计入取样相位和下混频增益。忽略被 CIC 强衰减的负频镜像。测试用相同随机种子逐点比较两种链路，默认中频及 7,975,013 Hz 下的最大复样点差均小于 1e−7。中频若靠近零频或奈奎斯特边界，应重新验证镜像抑制。该验证针对本实验参数。</p>
+<h2 id="sec12">3　捕获、频偏和定时</h2>
+<p>参考信号由相同初态的 NRZI、GMSK 产生。训练和标志前的 8 个零在本实验也完全确定，因此加入参考，以减小交替序列的周期歧义。两头各舍弃半个符号，实际使用 39T 即 312 个样点。参考不使用待发数据、FCS 或结束位置。若实测上升段的幅度未知，应重新定义参考的有效区间。</p>
+<h3>3.1　用默认演示走一遍搜索</h3>
+<p><a href="#file6">同步源码</a> 的 synchronize 串联以下步骤。实际信道设定的 7.31 ms 和 −3900 Hz 从未传入同步器。</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>代码变量或函数</th>
+<th>演示输出</th>
+<th>解释</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>搜索边界</td>
+<td>bounds</td>
+<td>230 到 899</td>
+<td>3 ms 与 11.7 ms 乘 76800，两侧向外取整</td>
+</tr>
+<tr>
+<td>消除模板调制</td>
+<td>reference</td>
+<td>312 点</td>
+<td>前 40T 共有 320 点，左右各裁去 4 点</td>
+</tr>
+<tr>
+<td>半符号粗搜</td>
+<td>coarse_search</td>
+<td>562 点，−3900 Hz</td>
+<td>位置每次移 4 点，粗频率间隔 19200/256=75 Hz</td>
+</tr>
+<tr>
+<td>首次定时</td>
+<td>timing</td>
+<td>561.20325 点</td>
+<td>用粗频率修正参考后在附近找峰</td>
+</tr>
+<tr>
+<td>去已知序列</td>
+<td>wipe</td>
+<td>312 个复点</td>
+<td>只剩频差、未知初相、模板失配和噪声</td>
+</tr>
+<tr>
+<td>残频估计</td>
+<td>estimate_mm</td>
+<td>+2.13772 Hz</td>
+<td>加回粗频率得到 −3897.86228 Hz</td>
+</tr>
+<tr>
+<td>第二次定时</td>
+<td>timing</td>
+<td>561.22914 点</td>
+<td>约 7.307671 ms，误差约 −2.33 μs</td>
+</tr>
+<tr>
+<td>切帧补偿</td>
+<td>compensate</td>
+<td>2048 个复点</td>
+<td>反向旋转抵消估计频偏，保留未知常相</td>
+</tr>
+</tbody></table></div>
+<p>本例频偏恰好落在粗搜频格上。噪声会让精估计偏离真值一点。精估计要比较大量随机帧的误差分布，单帧不一定每一步都更准。</p>
+<h3>3.2　帧检测</h3>
+<ul>
+<li>差分基线。将接收和参考分别做 1T 延迟共轭积，计算两者的归一化互相关，峰值位置给出起点，峰相角乘 Rs/(2π) 给出频移。它需要的运算量较小。两段噪声相乘会损失低信噪比性能，频偏的无模糊区间仅为 ±4,800 Hz，接近边界时可能发生相位折返。</li>
+<li>默认方法。以半符号为候选间隔，每个候选临时取 2 点/符号，去参考调制后做 256 点 FFT，粗频率分辨率 75 Hz。在给定时延与频率范围内选使下式最大的组合。然后回到 8 点/符号细化。模方消除了未知载波常相。该量是归一化匹配相关分数，带限噪声和模板近似使其不等同于严格白化的最大似然解。</li>
+</ul>
+<pre><code class="language-text">C(τ,f) = |Σ y[τ+n] s*[n] exp(−j2πfn/Fs)|² / (Σ|y[τ+n]|² Σ|s[n]|²)
+</code></pre>
+<p>在 4.5 dB 的 5,000 帧中，差分法失锁 11 帧，联合粗搜失锁 1 帧，细化后 0 帧。差分法锁定条件下 RMSE 为 8.85 μs，含离群点为 136.34 μs，联合细化为 6.19 μs。此处失锁仅指超过或达到半个符号的时延误差，接收窗口假设有且只有一帧。分数可用于后续空窗门限试验。</p>
+<h3>3.3　频偏估计</h3>
+<p>保留 <code>method=&quot;diff&quot;</code>、<code>&quot;mm&quot;</code>、<code>&quot;ml&quot;</code>。后两者共用联合粗搜。先在初次定时位置插值，乘参考共轭并去掉粗频率 f₀，得到 z[n]。M&amp;M 指 Mengali–Morelli 频率估计，权窗施加于延迟相位差，参见 <a href="https://www.mdpi.com/1424-8220/21/9/2915">估计器综述与公式</a> 和 <a href="https://etheses.whiterose.ac.uk/id/eprint/1988/1/Rami_Final_PhD_Thesis.pdf#page=68">加权表达式 3.43</a>。</p>
+<pre><code class="language-text">N = len(z), M = floor(N/2)
+R[m] = Σ z[n+m] z*[n]
+w[m] ∝ (N−m)(N−m+1) − M(N−M),  1 ≤ m ≤ M
+Δf̂ = f₀ + Fs/(2π) · Σ w[m] arg(R[m] R*[m−1]) / Σ w[m]
+</code></pre>
+<p><strong>M&amp;M 为何取相邻延迟的相角差。</strong> 假设去调制后 z[n]=exp(j(ωn+φ))，则 z[n+m]·conj(z[n])=exp(jmω)。累计后 R[m] 的相角随 m 近似线性增加，而 R[m]·conj(R[m−1]) 的相角又回到 ω。只用一次差分会对噪声敏感，多个延迟提供多次观测。此处 N=312、M=156，权值只依赖序列长度与延迟。最终把 rad/点乘 Fs/(2π) 变回 Hz。</p>
+<p>局部谱峰法对 z 做 4,096 点零填充 FFT，在粗频率附近约 ±300 Hz 内搜索，并用三点抛物线细化。两个精估计的输出均限制在物理搜索范围。单延迟基线在相同初次定时点直接用去调制后的 1T 自相关相角，不用真值解缠。</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th align="right">Es/N₀</th>
+<th align="right">差分峰 Hz</th>
+<th align="right">单延迟 Hz</th>
+<th align="right">M&amp;M Hz</th>
+<th align="right">局部谱峰 Hz</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="right">4.5</td>
+<td align="right">110.77</td>
+<td align="right">106.30</td>
+<td align="right">9.55</td>
+<td align="right">9.45</td>
+</tr>
+<tr>
+<td align="right">8</td>
+<td align="right">49.01</td>
+<td align="right">48.31</td>
+<td align="right">6.45</td>
+<td align="right">6.41</td>
+</tr>
+<tr>
+<td align="right">10</td>
+<td align="right">31.47</td>
+<td align="right">30.91</td>
+<td align="right">5.19</td>
+<td align="right">5.18</td>
+</tr>
+<tr>
+<td align="right">20</td>
+<td align="right">5.02</td>
+<td align="right">4.95</td>
+<td align="right">2.04</td>
+<td align="right">2.04</td>
+</tr>
+</tbody></table></div>
+<p>表中为全部帧 RMSE。局部谱峰在正式样本中略优，全部档位差异小于 0.1 Hz。默认选 M&amp;M，可直接使用相关器和固定延迟权重，无需为精估计另设 4,096 点 FFT。若优先追求本次最低频偏 RMSE，可在 receive 中选择 ml。两者都先补偿大多普勒，再做差分检测。</p>
+<h3>3.4　定时同步</h3>
+<p>半符号搜索只能完成粗定位。补偿估计频移后，在候选附近 ±1T 重新计算全采样率分数。设左右和中央的分数为 A,B,C，采用 (A−C)/(2(2B−A−C))，将分数偏移限制在 ±0.5 样点，用四点三次 Lagrange 插值抽取全帧。实际代码在频率精估计前后各定时一次。</p>
+<p>8 dB 时，半符号粗搜、整样点峰值、分数细化的锁定后 RMSE 分别为 15.92、5.47、4.05 μs。20 dB 时整样点仍为 3.90 μs，分数细化降至 1.04 μs。帧内没有时钟漂移，选择一次前馈定时即可。早迟门或 Gardner 类闭环适合进一步研究采样钟偏差，需要另外设计 CPM 鉴别器并验证收敛时间。本项目未对闭环作数值排名。解调保留 8 点/符号，以利用整个码元相位路径。只取一个点会改变后续度量。</p>
+<p><strong>两种插值各解决什么问题。</strong> 抛物线用于判断峰顶应落在哪里，Lagrange 用于在那里求接收波形。举例，若三个相关分数依次为 0.70、0.80、0.76，峰偏移为 0.06/(2×0.14)≈0.2143 点，偏向右侧。若中心为第 561 点，就要用第 560、561、562、563 个复数近似计算 y[561.2143]，然后继续取 y[562.2143]、y[563.2143] 等。两个实数分量使用相同插值系数。</p>
+<h2 id="sec13">4　非相干差分 Viterbi</h2>
+<p>附件中相干截图按累计相位和邻近符号建模，PDF 第 57–65 页的 4.4 节给出差分路径方法。本实现借鉴其表 4.2、式 4.67 和 4.81，统一成五个局部电平生成的差分模板。联合度量及边界处理是本项目的实现选择。</p>
+<h3>4.1　为什么差分能去初相，为什么还要估计频偏</h3>
+<p>设补偿后 r(t)=s(t) exp(j(φ₀+2πδf t))，先忽略噪声。当前值乘 d 个符号之前的共轭，得到</p>
+<pre><code class="language-text">r(t) r*(t−dT) = s(t) s*(t−dT) exp(j2πδf dT)
+</code></pre>
+<p>两段都有同一个 φ₀，因此相减为零。频率误差对应随时间增加的相位，经过 dT 仍留下一个偏差。以 150 Hz 为例，1T 偏差是 360°×150/9600=5.625°，2T 为 11.25°。若直接留下 4500 Hz，1T 达到 168.75°，模板打分很可能被反转。因此先校正大频偏。</p>
+<h3>4.2　为什么是 16 个状态与 32 条分支</h3>
+<p><strong>网格。</strong> 新进第 k 个 NRZI 电平 b，取值 0 或 1。源状态 s 的四位二进制自高至低表示 k−4 到 k−1 的四个电平，0 映射 −1，1 映射 +1。分支编号 e=2s+b，新状态 j=e mod 16。每个状态两条入边和两条出边。完整编号见 <a href="results/trellis.csv">trellis.csv</a>。</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th align="right">s</th>
+<th align="right">输入 0 到达</th>
+<th align="right">输入 1 到达</th>
+<th align="right">s</th>
+<th align="right">输入 0 到达</th>
+<th align="right">输入 1 到达</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="right">0</td>
+<td align="right">0</td>
+<td align="right">1</td>
+<td align="right">8</td>
+<td align="right">0</td>
+<td align="right">1</td>
+</tr>
+<tr>
+<td align="right">1</td>
+<td align="right">2</td>
+<td align="right">3</td>
+<td align="right">9</td>
+<td align="right">2</td>
+<td align="right">3</td>
+</tr>
+<tr>
+<td align="right">2</td>
+<td align="right">4</td>
+<td align="right">5</td>
+<td align="right">10</td>
+<td align="right">4</td>
+<td align="right">5</td>
+</tr>
+<tr>
+<td align="right">3</td>
+<td align="right">6</td>
+<td align="right">7</td>
+<td align="right">11</td>
+<td align="right">6</td>
+<td align="right">7</td>
+</tr>
+<tr>
+<td align="right">4</td>
+<td align="right">8</td>
+<td align="right">9</td>
+<td align="right">12</td>
+<td align="right">8</td>
+<td align="right">9</td>
+</tr>
+<tr>
+<td align="right">5</td>
+<td align="right">10</td>
+<td align="right">11</td>
+<td align="right">13</td>
+<td align="right">10</td>
+<td align="right">11</td>
+</tr>
+<tr>
+<td align="right">6</td>
+<td align="right">12</td>
+<td align="right">13</td>
+<td align="right">14</td>
+<td align="right">12</td>
+<td align="right">13</td>
+</tr>
+<tr>
+<td align="right">7</td>
+<td align="right">14</td>
+<td align="right">15</td>
+<td align="right">15</td>
+<td align="right">14</td>
+<td align="right">15</td>
+</tr>
+</tbody></table></div>
+<p>看一个状态转移。前驱 5 写作 0101，追加 1 构成五位分支 01011，分支号为 11。移去最早的 0 后得到新状态 1011，即 11。另一个前驱 13 写作 1101，同样追加 1，得到分支 11011，即 27。两条分支进入同一状态，后续网格只依赖共同的最后四位。在这个近似模型下，仅需保存累计得分较高的一条。</p>
+<h3>4.3　从复数乘法到单条分支得分</h3>
+<p><strong>局部路径。</strong> 用 e 的五个电平生成 GMSK，首尾分别重复三个电平作边界延拓，经与接收端相同的 BT=0.55 高斯平滑后取单位相位。接收平滑用于抑制差分乘积中的高频噪声，是额外数字处理参数。局部路径截断更远的符号影响，没有枚举整个成形滤波器、CIC 和接收滤波器的无限上下文。因此这是有限记忆近似。初始相位随差分抵消。</p>
+<p>设 rᵢ 为接收第 i 个码元的 S 点向量，pᵢ 为相应模板。星号表示复共轭，向量乘法逐点进行。接收端保留幅度，不对低幅度点强制归一化。</p>
+<pre><code class="language-text">D_d(i) = rᵢ · r*_{i−d}
+P_d(i) = pᵢ · p*_{i−d}
+A_d(i,e) = Re Σ_m D_d(i)[m] P_d(i)[m]*
+λ₁(k,e) = 0.5 [A₁(k−2,e) + A₁(k−1,e)]
+λ₂(k,e) = A₂(k−1,e)
+λ联合 = λ₁ + λ₂
+</code></pre>
+<p>相邻时刻的窗口重复使用 1T 对，故取半权重。首尾只有一次的 1T 对补足半权重，最后一个码元另加终止观测。联合分支共享接收样点，不能当作独立似然项。等权联合是经验度量，未宣称最优。1T 对小残余频偏更稳，2T 在同一残差下多一倍相角偏置。固定初相消失，残余频偏 δf 在 dT 差分中仍产生 2πdδf/Rs。无噪声测试覆盖 ±150 Hz 残差和 2.4 rad 常相。</p>
+<h4>把第一个复数样点算出来</h4>
+<p>在 <a href="#file8">逐状态示例</a> 中选 k=43。令 a、b、c 分别为码元 40、41、42 的八点波形，先对接收数据做 rx_filter。对分支 11 的第一组 1T 差分，取每行的第 0 点。实中频示例的数值约为</p>
+<pre><code class="language-text">a[0] = −0.62472 + 0.70448j
+b[0] = −0.74205 − 1.09386j
+D    = b[0] · conj(a[0]) = −0.30702 + 1.20612j
+P    = 本地差分模板第一个点 = 0.86732 + 0.49776j
+贡献 = Re(D · conj(P)) = (−0.30702)×0.86732 + 1.20612×0.49776
+     ≈ 0.33407
+</code></pre>
+<p>对 8 个样点都这样做再求和得到 5.49133。对下一组 c 与 b 做同样运算，得到 6.47633。对相隔两个符号的 c 与 a 计算得到 6.20693。所以该分支 1T 得分是 (5.49133+6.47633)/2=5.98383，联合得分约为 12.19075。数字显示保留五位小数，实际程序使用未舍入的量求和。</p>
+<h3>4.4　从两条分支选出幸存路径</h3>
+<p><strong>路径度量。</strong> 前四个上升段零经已知 NRZI 初态生成唯一初始状态，其累计值为 0，其他为负无穷。k 从 4 到 255，新状态 j 的两条分支计算如下。</p>
+<pre><code class="language-text">L = V_old[j &gt;&gt; 1]       + λ(k,j)
+H = V_old[(j &gt;&gt; 1) + 8] + λ(k,j+16)
+V_new[j] = max(L,H)
+</code></pre>
+<p>保存胜者的前驱最高位，末端从累计分数最大的状态回溯，每步输出当前状态最低位。整帧处理无需设置固定回溯深度。起止标志、负载、CRC 和缓冲位没有被当作已知电平强行写进网格。NRZI 解码后独立验帧。</p>
+<h4>实例，为什么当前分数高的路径反而出局</h4>
+<p>默认演示的 k=43 对应分数表第 39 行（从 0 起算），目标状态 11。两条候选具体如下。</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>前驱</th>
+<th align="right">新电平</th>
+<th align="right">分支号</th>
+<th align="right">历史最佳分</th>
+<th align="right">本次联合分</th>
+<th align="right">合计</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>5，0101</td>
+<td align="right">1</td>
+<td align="right">11</td>
+<td align="right">641.32205</td>
+<td align="right">12.19075</td>
+<td align="right">653.51281</td>
+<td>保存</td>
+</tr>
+<tr>
+<td>13，1101</td>
+<td align="right">1</td>
+<td align="right">27</td>
+<td align="right">601.47390</td>
+<td align="right">12.79453</td>
+<td align="right">614.26844</td>
+<td>淘汰</td>
+</tr>
+</tbody></table></div>
+<p>分支 27 当步高约 0.60，但其前驱累计落后约 39.85，无法扳回。保存前驱 5 后，当前节点仍可能在后续竞争中被淘汰。只有处理完第 255 个电平再从最佳终点反向走，才能得到最终路径。</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>你想观察的内容</th>
+<th>逐状态版 teaching.py</th>
+<th>批量版 viterbi.py</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>当前分支</td>
+<td>scores[step, branch]</td>
+<td>branch_row[branch]</td>
+</tr>
+<tr>
+<td>到达前驱时已经得到的分数</td>
+<td>history[step, source]</td>
+<td>best[source]</td>
+</tr>
+<tr>
+<td>两条候选和</td>
+<td>low_total、high_total</td>
+<td>low[target]、high[target]</td>
+</tr>
+<tr>
+<td>选中的前驱</td>
+<td>previous[step, target]</td>
+<td>took_high[step, target] 决定最高位</td>
+</tr>
+<tr>
+<td>当前状态输出的电平</td>
+<td>path[step+1] % 2</td>
+<td>state % 2</td>
+</tr>
+</tbody></table></div>
+<p>逐状态版储存完整分数历史，便于在浏览器和调试器中查看。批量版每次只保留最新的 16 条路径分数和所需回溯标记。二者都在整帧结束后回溯。</p>
+<h2 id="sec14">5　从判决电平回到 168 位数据</h2>
+<p>本例 k=42 和 k=43 的判决电平均为 1，相同表示原始数据位 1。单看最后一个电平为 1 无法判断它表示哪个原始位。若其中某个电平单独判错，与前后相邻电平的比较都受影响，因此 NRZI 解码后常出现成对的错位。</p>
+<p>接收机先检查 [32:40]。从下标 40 开始找第一个结束标志，合法起点只可能是 224、225、226、227、228。演示找到 228，因此获得 188 个中间位，删去 4 个填充零，恢复 184 位。前 168 位重算 CRC，与后 16 位按原位序比较。标志丢失时不继续猜测载荷。</p>
+<p><strong>统计示例。</strong> 实中频 8 dB 的 600 帧里有 146 个原始数据位错误，故 BER=146/(600×168)≈0.001448。错包 77 个，PER=77/600≈12.83%。其中 6 个起始标志异常、5 个结束标志异常、6 个长度异常、60 个 CRC 失败。失败原因按首个检查失败归类，避免重复计数。完整 256 位 BER 另算，分母为 600×256。</p>
+<h2 id="sec15">6　验证范围</h2>
+<p><a href="results/tests.txt">测试日志</a> 记录了 18 项通过的测试。新增的三项检查分别核对展开演示与正式收发接口、各初态与平局下的两套回溯、改变采样率后逐条计算的分支得分。其余测试包括全部填充数 0–4、非法填充和缺失标志、CRC 标准向量、两种 NRZI 初态、MSK 相位增量、高斯频响、CIC 直接卷积对照、噪声功率和带外抑制、估计器纯音、三次插值、网格拓扑、短网格穷举最优路径、常相不变性、无噪声边界收发、两种前端逐点比较和固定种子复现。误包率以独立帧为统计单位，曲线来自实际运行。单项测试和有限样本均不能代替协议一致性认证。</p>
+</article><article id="files"><div class="eyebrow">03　逐行读源码</div><h1>选择文件，展开带行号的代码</h1>
+<p>代码与 ZIP 中的 Python 文件一致。点击小标题可以折叠，便于对照公式。修改程序时请编辑对应的 .py 文件。</p><details id="file0"><summary>main_ais.py</summary><pre class="source"><div><i>1</i>"""入口一，完整实中频收发。第一次建议运行 python main_ais.py --demo。</div><div><i>2</i></div><div><i>3</i>demo 把 transmit、receive 展开成可单步调试的处理链，每条语句保留自己的中间量。</div><div><i>4</i>批量模式复用 ais/link.py 的接口，减少重复计算和内存占用。</div><div><i>5</i>"""</div><div><i>6</i>import numpy as np</div><div><i>7</i>from ais.cli import options, save_settings</div><div><i>8</i>from ais.experiment import sweep</div><div><i>9</i>from ais.frame import (generate_payload, fcs_bits, stuff, build_frame, nrzi_encode,</div><div><i>10</i>                       nrzi_decode, parse_frame)</div><div><i>11</i>from ais.wave import (rectangular, gaussian, smooth, msk, cic_interpolate,</div><div><i>12</i>                      upconvert, downconvert, cic_decimate)</div><div><i>13</i>from ais.link import Tx</div><div><i>14</i>from ais.channel import propagate</div><div><i>15</i>from ais.sync import synchronize, compensate</div><div><i>16</i>from ais.viterbi import branch_metrics, initial_state, traceback</div><div><i>17</i></div><div><i>18</i></div><div><i>19</i><strong>def demo(c, args):</strong></div><div><i>20</i>    """展开一帧。建议在每行 log(...) 前设置断点，观察上一步生成的数组。"""</div><div><i>21</i>    from ais.teaching import example_channel, Lesson, show_bits</div><div><i>22</i>    log = Lesson(args.out / "demo_ais.txt")</div><div><i>23</i>    rng = np.random.default_rng(args.seed)</div><div><i>24</i>    channel = example_channel(args.snr[0], c)</div><div><i>25</i></div><div><i>26</i><span class="comment">    # 第 1 组，位处理。校验位在填充之前算，接收端做相反操作。</span></div><div><i>27</i>    payload = generate_payload(rng)</div><div><i>28</i>    checksum = fcs_bits(payload)</div><div><i>29</i>    protected = np.concatenate([payload, checksum])</div><div><i>30</i>    stuffed = stuff(protected)</div><div><i>31</i>    inserted = len(stuffed) - len(protected)</div><div><i>32</i>    log(f"01　原始数据 {len(payload)} 位，前 24 位 {show_bits(payload[:24])}")</div><div><i>33</i>    log(f"02　FCS 发送顺序 {show_bits(checksum)}，拼接后 {len(protected)} 位")</div><div><i>34</i>    log(f"03　插入 {inserted} 个 0，填充后 {len(stuffed)} 位，缓冲剩 {24-inserted} 位")</div><div><i>35</i></div><div><i>36</i><span class="comment">    # build_frame 内部也会做上面两步。此处重复展示是为了便于检查每一级。</span></div><div><i>37</i>    frame = build_frame(payload, c)</div><div><i>38</i>    levels = nrzi_encode(frame, c.initial)</div><div><i>39</i>    log(f"04　时隙 {len(frame)} 位，前 40 位 {show_bits(frame[:40])}")</div><div><i>40</i>    log(f"05　NRZI 初态 {c.initial}，前 40 个电平 {show_bits(levels[:40])}")</div><div><i>41</i></div><div><i>42</i><span class="comment">    # 第 2 组，低速复包络。观察连续的 +1 电平如何在码元交界处变平滑。</span></div><div><i>43</i>    rect = rectangular(levels, c.sps)</div><div><i>44</i>    taps = gaussian(c.bt, c.sps, c.span)</div><div><i>45</i>    shaped = smooth(rect, taps)</div><div><i>46</i>    base = msk(shaped, c.sps)</div><div><i>47</i>    log(f"06　矩形脉冲 {len(rect)} 点，低速采样率 {c.fs} Hz")</div><div><i>48</i>    log(f"07　高斯 BT={c.bt}，跨度 {c.span}T，{len(taps)} 个抽头，系数和 {taps.sum():.6f}")</div><div><i>49</i>    log(f"    成形后前 8 点 {np.round(shaped[:8], 4)}")</div><div><i>50</i>    log(f"08　MSK 积分后首点 {base[0]:.5f}，最大模长偏差 {max(abs(abs(base)-1)):.2e}")</div><div><i>51</i></div><div><i>52</i><span class="comment">    # 第 3 组，实中频、接收窗口与下变频。信道使用波形正交分量做频移。</span></div><div><i>53</i>    envelope = cic_interpolate(base, c)</div><div><i>54</i>    real_if = upconvert(envelope, c)</div><div><i>55</i>    tx = Tx(c, frame, levels, base, envelope, real_if)</div><div><i>56</i>    log(f"09　CIC 插值 {c.ratio} 倍，含尾迹 {len(envelope)} 点，采样率 {c.rf} Hz")</div><div><i>57</i>    log(f"10　上混频 {c.if_hz:g} Hz，发射数组类型 {real_if.dtype}")</div><div><i>58</i>    observed = propagate(tx, channel, rng)</div><div><i>59</i>    log(f"11　Es/N0={channel.esn0:g} dB，带宽 {c.bandwidth:g} Hz，接收窗口 {len(observed)} 点")</div><div><i>60</i>    log(f"    真值仅用于核对，时延 {channel.delay*1000:.4f} ms，频移 {channel.cfo:g} Hz，初相 {channel.phase:g} rad")</div><div><i>61</i>    mixed = downconvert(observed, c)</div><div><i>62</i>    window = cic_decimate(mixed, c)</div><div><i>63</i>    log(f"12　下混频后 {len(mixed)} 个复数，CIC 抽取后 {len(window)} 个，扣除总延迟 {c.gd} 个高速点")</div><div><i>64</i></div><div><i>65</i><span class="comment">    # 第 4 组，接收端只使用 window 和公开配置 c。无需读取真实时延和频偏。</span></div><div><i>66</i>    sync = synchronize(window, c)</div><div><i>67</i>    log(f"13　联合粗搜起点 {sync.coarse} 个低速点，粗频偏 {sync.coarse_hz:.2f} Hz")</div><div><i>68</i>    log(f"14　初次定时 {sync.initial_pos:.4f} 点，M&amp;M 修正 {sync.cfo-sync.coarse_hz:+.3f} Hz")</div><div><i>69</i>    log(f"15　最终时延 {sync.start/c.fs*1000:.6f} ms，频偏 {sync.cfo:.3f} Hz，相关分数 {sync.score:.4f}")</div><div><i>70</i>    aligned = compensate(window, c, sync)</div><div><i>71</i>    log(f"16　分数插值和频率补偿后 {len(aligned)} 点，即 {len(aligned)//c.sps} 行 × {c.sps} 点")</div><div><i>72</i></div><div><i>73</i><span class="comment">    # 第 5 组，先判决电平，再还原数据位，最后独立验帧。</span></div><div><i>74</i>    scores = branch_metrics(aligned, c, args.mode)</div><div><i>75</i>    start = initial_state(c)</div><div><i>76</i>    decided = traceback(scores, start)</div><div><i>77</i>    received = nrzi_decode(decided, c.initial)</div><div><i>78</i>    check = parse_frame(received)</div><div><i>79</i>    log(f"17　{args.mode} 分支分数表 {scores.shape}，初始状态 {start}，回溯 {len(decided)} 个电平")</div><div><i>80</i>    log(f"18　逆 NRZI 后前 40 位 {show_bits(received[:40])}")</div><div><i>81</i>    log(f"19　验帧结果 {check.reason}，整帧错误位置 {np.flatnonzero(received != frame).tolist()}")</div><div><i>82</i>    log.finish()</div><div><i>83</i></div><div><i>84</i><span class="comment">    # 只保存低速数组。高速数组可直接在上面几行打断点查看，避免写出大文件。</span></div><div><i>85</i>    np.savez_compressed(args.out / "demo_ais.npz", payload=payload, fcs=checksum,</div><div><i>86</i>                        stuffed=stuffed, frame=frame, levels=levels, rect=rect,</div><div><i>87</i>                        taps=taps, shaped=shaped, base=base, window=window,</div><div><i>88</i>                        aligned=aligned, scores=scores, decided=decided, received=received,</div><div><i>89</i>                        mode=args.mode)</div><div><i>90</i></div><div><i>91</i></div><div><i>92</i><strong>def main():</strong></div><div><i>93</i>    """--demo 只走一帧。默认按多个 Es/N0 逐帧统计完整实中频链路。"""</div><div><i>94</i>    config, args = options(real=True)</div><div><i>95</i>    if args.demo:</div><div><i>96</i>        demo(config, args)</div><div><i>97</i>        return</div><div><i>98</i>    save_settings(config, args, real=True)</div><div><i>99</i>    sweep(config, args.snr, args.frames, args.seed, args.workers,</div><div><i>100</i>          real=True, output=args.out, mode=args.mode)</div><div><i>101</i></div><div><i>102</i></div><div><i>103</i>if __name__ == "__main__":</div><div><i>104</i>    main()</div></pre></details><details id="file1"><summary>main_experiment.py</summary><pre class="source"><div><i>1</i>"""入口二，配对比较 1T、2T、联合差分。运行 python main_experiment.py --demo。</div><div><i>2</i></div><div><i>3</i>比较的关键是三种方法使用同一帧、同一份噪声和相同的同步结果。</div><div><i>4</i>先在循环外生成 aligned，循环内只改变打分方法。</div><div><i>5</i>"""</div><div><i>6</i>import numpy as np</div><div><i>7</i>from ais.cli import options, save_settings</div><div><i>8</i>from ais.experiment import sweep, payload_positions</div><div><i>9</i>from ais.frame import generate_payload, nrzi_decode, parse_frame</div><div><i>10</i>from ais.link import transmit</div><div><i>11</i>from ais.channel import equivalent_frontend</div><div><i>12</i>from ais.sync import synchronize, compensate</div><div><i>13</i>from ais.viterbi import branch_metrics, initial_state, traceback</div><div><i>14</i></div><div><i>15</i></div><div><i>16</i><strong>def demo(c, args):</strong></div><div><i>17</i>    """与 main_ais 的演示共用载荷、信道和随机种子，展示逐分支计算。"""</div><div><i>18</i>    from ais.teaching import example_channel, Lesson, explain_survivor</div><div><i>19</i>    log = Lesson(args.out / "demo_viterbi.txt")</div><div><i>20</i>    rng = np.random.default_rng(args.seed)</div><div><i>21</i>    channel = example_channel(args.snr[0], c)</div><div><i>22</i></div><div><i>23</i><span class="comment">    # 1. 等效前端直接算出抽取后 IQ，省去中频长数组。信道的真值不传给同步器。</span></div><div><i>24</i>    payload = generate_payload(rng)</div><div><i>25</i>    tx = transmit(payload, c, base_only=True)</div><div><i>26</i>    window = equivalent_frontend(tx.base, c, channel, rng)</div><div><i>27</i>    sync = synchronize(window, c)</div><div><i>28</i>    aligned = compensate(window, c, sync)</div><div><i>29</i>    log(f"同一帧，Es/N0={channel.esn0:g} dB，种子 {args.seed}，每符号 {c.sps} 点")</div><div><i>30</i>    log(f"估计帧头 {sync.start:.4f} 点，估计频偏 {sync.cfo:.3f} Hz")</div><div><i>31</i></div><div><i>32</i><span class="comment">    # 2. 只改变分支度量。分数表、网格回溯、NRZI 解码、验帧的顺序保持一致。</span></div><div><i>33</i>    start = initial_state(c)</div><div><i>34</i>    positions = payload_positions(tx.frame)</div><div><i>35</i>    tables = {}</div><div><i>36</i>    for mode in ("1T", "2T", "joint"):</div><div><i>37</i>        scores = branch_metrics(aligned, c, mode)</div><div><i>38</i>        levels = traceback(scores, start)</div><div><i>39</i>        received = nrzi_decode(levels, c.initial)</div><div><i>40</i>        check = parse_frame(received)</div><div><i>41</i>        wrong = np.count_nonzero(received[positions] != payload)</div><div><i>42</i>        log(f"{mode:5}　数据区错 {wrong}/168 位，验帧 {check.reason}")</div><div><i>43</i>        tables[mode] = scores</div><div><i>44</i></div><div><i>45</i><span class="comment">    # 3. 按一个状态一次的顺序再算一遍，与批量版核对，并展开其中一次竞争。</span></div><div><i>46</i>    explain_survivor(aligned, c, tables, log)</div><div><i>47</i>    log.finish()</div><div><i>48</i></div><div><i>49</i></div><div><i>50</i><strong>def main():</strong></div><div><i>51</i>    """--demo 展开一帧的分支计算。批量时输出 compare.csv、sync.csv 和状态表。"""</div><div><i>52</i>    config, args = options(real=False)</div><div><i>53</i>    if args.demo:</div><div><i>54</i>        demo(config, args)</div><div><i>55</i>        return</div><div><i>56</i>    save_settings(config, args, real=False)</div><div><i>57</i>    sweep(config, args.snr, args.frames, args.seed, args.workers,</div><div><i>58</i>          real=False, output=args.out)</div><div><i>59</i></div><div><i>60</i></div><div><i>61</i>if __name__ == "__main__":</div><div><i>62</i>    main()</div></pre></details><details id="file2"><summary>ais/config.py</summary><pre class="source"><div><i>1</i>"""Config 是双方已知的参数。Channel 保存当前帧的信道真值，不能交给接收机。"""</div><div><i>2</i>from dataclasses import dataclass</div><div><i>3</i>import math</div><div><i>4</i></div><div><i>5</i></div><div><i>6</i>@dataclass(frozen=True)</div><div><i>7</i><strong>class Config:</strong></div><div><i>8</i>    """改变参数时创建新对象，防止复用旧滤波器或模板缓存。"""</div><div><i>9</i></div><div><i>10</i><span class="comment">    # 速率。每个 NRZI 电平占一个符号，二进制调制时符号率等于线上比特率。</span></div><div><i>11</i>    rate: int = 9600        # Rs，符号/秒。单个符号约 104.167 微秒。</div><div><i>12</i>    sps: int = 8            # 每个符号的低速复样点数。接收解调也保留这些点。</div><div><i>13</i>    ratio: int = 448        # 发射 CIC 插值倍数 R，同时也是接收抽取倍数。</div><div><i>14</i>    stages: int = 3         # CIC 级数 N，增加级数会增大通带下垂和群延迟。</div><div><i>15</i></div><div><i>16</i><span class="comment">    # 带宽指正频率侧整个通带的宽度，中频两侧各取一半。</span></div><div><i>17</i>    if_hz: float = 7_975_000.0</div><div><i>18</i>    bandwidth: float = 25_000.0</div><div><i>19</i></div><div><i>20</i><span class="comment">    # 发送高斯滤波器。BT 为 3 dB 带宽乘符号周期，无量纲。</span></div><div><i>21</i>    bt: float = 0.4</div><div><i>22</i>    span: int = 4           # 总跨度 4T，即左右各 2T，抽头数 span*sps+1。</div><div><i>23</i></div><div><i>24</i><span class="comment">    # 两个 0/1 彼此独立。</span></div><div><i>25</i>    initial: int = 0        # 第一个符号之前的 NRZI 电平</div><div><i>26</i>    first: int = 0          # 编码前的训练首位，0 给出 0101，1 给出 1010</div><div><i>27</i></div><div><i>28</i><span class="comment">    # 接收机只知道这些范围。实际值由 Channel.random 逐帧产生。</span></div><div><i>29</i>    delay_min: float = 0.003    # 秒，3 ms</div><div><i>30</i>    delay_max: float = 0.0117   # 秒，11.7 ms</div><div><i>31</i>    max_cfo: float = 4500.0     # Hz，正负都要搜索。CFO 指载波频偏。</div><div><i>32</i></div><div><i>33</i>    @property</div><div><i>34</i>    def fs(self):</div><div><i>35</i>        """低速复基带采样率，单位 Hz。默认 9600 × 8 = 76800。"""</div><div><i>36</i>        return self.rate * self.sps</div><div><i>37</i></div><div><i>38</i>    @property</div><div><i>39</i>    def rf(self):</div><div><i>40</i>        """实中频采样率，单位 Hz。34.4064 MHz 和载波频率 7.975 MHz 是两件事。"""</div><div><i>41</i>        return self.fs * self.ratio</div><div><i>42</i></div><div><i>43</i>    @property</div><div><i>44</i>    def gd(self):</div><div><i>45</i>        """两个 CIC 合计延迟，单位为高速样点。每个对称 FIR 贡献 N(R−1)/2。"""</div><div><i>46</i>        return self.stages * (self.ratio - 1)</div><div><i>47</i></div><div><i>48</i>    @property</div><div><i>49</i>    def length(self):</div><div><i>50</i>        """固定接收窗口的低速点数。给最晚到达的帧留出滤波尾迹和余量。"""</div><div><i>51</i>        delay_symbols = math.ceil(self.delay_max * self.rate)</div><div><i>52</i>        required = 256 + delay_symbols + self.stages + 5</div><div><i>53</i><span class="comment">        # 向上对齐至 32 个符号的整数倍，默认 384 个符号，即 40 ms。</span></div><div><i>54</i>        window_symbols = 32 * math.ceil(required / 32)</div><div><i>55</i>        return window_symbols * self.sps</div><div><i>56</i></div><div><i>57</i>    def __post_init__(self):</div><div><i>58</i>        """构造时先检查参数，避免在滤波、频移或切帧时出现难定位的错误。"""</div><div><i>59</i>        if self.sps &lt; 4 or self.sps % 2:</div><div><i>60</i>            raise ValueError("粗搜使用半符号间隔，sps 需为不小于 4 的偶数")</div><div><i>61</i>        if self.span &lt; 2 or self.span % 2:</div><div><i>62</i>            raise ValueError("高斯滤波器 span 需为正偶数")</div><div><i>63</i>        if self.initial not in (0, 1) or self.first not in (0, 1):</div><div><i>64</i>            raise ValueError("初态与训练首位只能为 0 或 1")</div><div><i>65</i>        if min(self.rate, self.bt, self.stages, self.ratio, self.bandwidth) &lt;= 0:</div><div><i>66</i>            raise ValueError("速率、BT、级数、倍率和带宽必须为正")</div><div><i>67</i>        if not 0 &lt;= self.delay_min &lt;= self.delay_max:</div><div><i>68</i>            raise ValueError("时延范围应满足 0 ≤ 最小时延 ≤ 最大时延")</div><div><i>69</i>        if not 0 &lt; self.max_cfo &lt; self.rate / 2:</div><div><i>70</i>            raise ValueError("1T 差分法的无模糊范围是正负半个符号率")</div><div><i>71</i>        lower_edge = self.if_hz - self.bandwidth / 2</div><div><i>72</i>        upper_edge = self.if_hz + self.bandwidth / 2</div><div><i>73</i>        if lower_edge &lt;= 0 or upper_edge &gt;= self.rf / 2 or self.bandwidth &gt;= self.fs:</div><div><i>74</i>            raise ValueError("检查带宽、实中频奈奎斯特范围和复基带采样率")</div><div><i>75</i></div><div><i>76</i></div><div><i>77</i>@dataclass(frozen=True)</div><div><i>78</i><strong>class Channel:</strong></div><div><i>79</i>    """一帧内四项条件固定，下一帧可重抽。用 esn0=math.inf 关闭噪声。"""</div><div><i>80</i></div><div><i>81</i>    esn0: float   # dB，调制符号能量 Es 相对于噪声谱密度 N0 的比值</div><div><i>82</i>    delay: float  # 秒，第一个上升段符号的到达时刻</div><div><i>83</i>    cfo: float    # Hz，正值表示接收频率偏高</div><div><i>84</i>    phase: float  # 弧度，整个突发的附加初相</div><div><i>85</i></div><div><i>86</i>    @classmethod</div><div><i>87</i>    def random(cls, db, rng, c):</div><div><i>88</i>        """固定当前信噪比，均匀抽取其余三项。rng 为 NumPy 随机数生成器。"""</div><div><i>89</i>        delay_seconds = rng.uniform(c.delay_min, c.delay_max)</div><div><i>90</i>        doppler_hz = rng.uniform(-c.max_cfo, c.max_cfo)</div><div><i>91</i>        phase_rad = rng.uniform(-math.pi, math.pi)</div><div><i>92</i>        return cls(db, delay_seconds, doppler_hz, phase_rad)</div></pre></details><details id="file3"><summary>ais/frame.py</summary><pre class="source"><div><i>1</i>"""第 1 步组帧，最后一步验帧。所有数组按发送时间顺序排列。</div><div><i>2</i></div><div><i>3</i>索引从 0 开始，切片不含右端。设 K 为插入的零数。</div><div><i>4</i>[0:8] 上升段 | [8:32] 训练 | [32:40] 起始标志 | [40:224+K] 已填充数据</div><div><i>5</i>[224+K:232+K] 结束标志 | [232+K:256] 全 1 缓冲</div><div><i>6</i>"""</div><div><i>7</i>from dataclasses import dataclass</div><div><i>8</i>import numpy as np</div><div><i>9</i></div><div><i>10</i>PAYLOAD_BITS = 168</div><div><i>11</i>FCS_BITS = 16</div><div><i>12</i>BODY_BITS = PAYLOAD_BITS + FCS_BITS</div><div><i>13</i>MAX_STUFF = 4</div><div><i>14</i>DATA_START = 40</div><div><i>15</i>SLOT_BITS = 256</div><div><i>16</i>FLAG = np.array([0, 1, 1, 1, 1, 1, 1, 0], dtype=np.uint8)</div><div><i>17</i></div><div><i>18</i></div><div><i>19</i><strong>def bits(x):</strong></div><div><i>20</i>    """检查输入后再转为 uint8，避免 0.9 被静默截断成 0。"""</div><div><i>21</i>    array = np.asarray(x)</div><div><i>22</i>    if array.ndim != 1 or not np.all((array == 0) | (array == 1)):</div><div><i>23</i>        raise ValueError("需要一维二进制序列")</div><div><i>24</i>    return array.astype(np.uint8, copy=False)</div><div><i>25</i></div><div><i>26</i></div><div><i>27</i><strong>def crc16(x):</strong></div><div><i>28</i>    """对传入位流逐位计算 CRC-16/IBM-SDLC，返回 0~65535 的整数。</div><div><i>29</i></div><div><i>30</i>    寄存器向右移，所以使用 0x1021 的反射表示 0x8408。</div><div><i>31</i>    按数组顺序处理比特，函数内部不再把每 8 位倒序。</div><div><i>32</i>    """</div><div><i>33</i>    register = 0xFFFF</div><div><i>34</i>    for bit in bits(x).tolist():</div><div><i>35</i><span class="comment">        # 新数据与当前最低位异或，决定本轮是否需要异或生成多项式。</span></div><div><i>36</i>        feedback = (register &amp; 1) ^ bit</div><div><i>37</i>        register &gt;&gt;= 1</div><div><i>38</i>        if feedback == 1:</div><div><i>39</i>            register ^= 0x8408</div><div><i>40</i>    return register ^ 0xFFFF</div><div><i>41</i></div><div><i>42</i></div><div><i>43</i><strong>def fcs_bits(x):</strong></div><div><i>44</i>    """把校验整数拆为 16 个按发送顺序排列的位，最低位先发。"""</div><div><i>45</i>    checksum = crc16(x)</div><div><i>46</i>    return np.array([(checksum &gt;&gt; k) &amp; 1 for k in range(FCS_BITS)], dtype=np.uint8)</div><div><i>47</i></div><div><i>48</i></div><div><i>49</i><strong>def stuff(x):</strong></div><div><i>50</i>    """五个连续 1 后面立即加一个 0。若最后一位恰好是第五个 1，也要填。"""</div><div><i>51</i>    output = []</div><div><i>52</i>    consecutive_ones = 0</div><div><i>53</i>    for bit in bits(x).tolist():</div><div><i>54</i>        output.append(bit)</div><div><i>55</i>        if bit == 0:</div><div><i>56</i>            consecutive_ones = 0</div><div><i>57</i>        else:</div><div><i>58</i>            consecutive_ones += 1</div><div><i>59</i>        if consecutive_ones == 5:</div><div><i>60</i>            output.append(0)</div><div><i>61</i>            consecutive_ones = 0</div><div><i>62</i>    return np.array(output, dtype=np.uint8)</div><div><i>63</i></div><div><i>64</i></div><div><i>65</i><strong>def destuff(x):</strong></div><div><i>66</i>    """对标志之间的位流去填充。1111100 恢复成 111110，保留原来的 0。"""</div><div><i>67</i>    output = []</div><div><i>68</i>    consecutive_ones = 0</div><div><i>69</i>    for bit in bits(x).tolist():</div><div><i>70</i>        if consecutive_ones == 5:</div><div><i>71</i><span class="comment">            # 当前位必须是发送端插入的 0。跳过它，不写入输出。</span></div><div><i>72</i>            if bit != 0:</div><div><i>73</i>                raise ValueError("stuff")</div><div><i>74</i>            consecutive_ones = 0</div><div><i>75</i>            continue</div><div><i>76</i>        output.append(bit)</div><div><i>77</i>        consecutive_ones = consecutive_ones + 1 if bit else 0</div><div><i>78</i>    if consecutive_ones == 5:</div><div><i>79</i>        raise ValueError("stuff")  # 位流在应出现填充零之前结束</div><div><i>80</i>    return np.array(output, dtype=np.uint8)</div><div><i>81</i></div><div><i>82</i></div><div><i>83</i><strong>def prefix(c):</strong></div><div><i>84</i>    """收发双方已知的前 40 位。训练序列和标志不参与填充。"""</div><div><i>85</i>    ramp = np.zeros(8, dtype=np.uint8)</div><div><i>86</i>    one_pair = [c.first, 1 - c.first]</div><div><i>87</i>    training = np.tile(one_pair, 12).astype(np.uint8)</div><div><i>88</i>    return np.concatenate([ramp, training, FLAG])</div><div><i>89</i></div><div><i>90</i></div><div><i>91</i><strong>def body(payload):</strong></div><div><i>92</i>    """先用原始 168 位算 FCS，再对拼接后的 184 位统一填充。</div><div><i>93</i></div><div><i>94</i>    例如数据末尾为 111，FCS 开头为 11，这五个 1 也必须连续计数。</div><div><i>95</i>    """</div><div><i>96</i>    payload = bits(payload)</div><div><i>97</i>    if len(payload) != PAYLOAD_BITS:</div><div><i>98</i>        raise ValueError("需要 168 位数据")</div><div><i>99</i>    checksum_bits = fcs_bits(payload)</div><div><i>100</i>    protected = np.concatenate([payload, checksum_bits])</div><div><i>101</i>    return stuff(protected)</div><div><i>102</i></div><div><i>103</i></div><div><i>104</i><strong>def generate_payload(rng):</strong></div><div><i>105</i>    """随机生成满足 K≤4 的载荷。超限时整组重抽，不能截断。"""</div><div><i>106</i>    while True:</div><div><i>107</i>        candidate = rng.integers(0, 2, PAYLOAD_BITS, dtype=np.uint8)</div><div><i>108</i>        inserted = len(body(candidate)) - BODY_BITS</div><div><i>109</i>        if inserted &lt;= MAX_STUFF:</div><div><i>110</i>            return candidate</div><div><i>111</i></div><div><i>112</i></div><div><i>113</i><strong>def build_frame(payload, c):</strong></div><div><i>114</i>    """把指定载荷组装为 256 位时隙。数据超限时不替用户换内容。"""</div><div><i>115</i>    stuffed_body = body(payload)</div><div><i>116</i>    inserted = len(stuffed_body) - BODY_BITS</div><div><i>117</i>    if inserted &gt; MAX_STUFF:</div><div><i>118</i>        raise ValueError("本实验单时隙最多填充 4 位，请更换数据")</div><div><i>119</i><span class="comment">    # 多一个填充位就少一个缓冲位，保证总长不变。</span></div><div><i>120</i>    buffer = np.ones(24 - inserted, dtype=np.uint8)</div><div><i>121</i>    return np.concatenate([prefix(c), stuffed_body, FLAG, buffer])</div><div><i>122</i></div><div><i>123</i></div><div><i>124</i>@dataclass</div><div><i>125</i><strong>class Check:</strong></div><div><i>126</i>    """reason 是首次失败原因。CRC 失败仍保留候选载荷，使用前必须检查 ok。"""</div><div><i>127</i>    reason: str</div><div><i>128</i>    payload: np.ndarray | None = None</div><div><i>129</i></div><div><i>130</i>    @property</div><div><i>131</i>    def ok(self):</div><div><i>132</i>        """只有全部结构检查和 CRC 检查通过才返回 True。"""</div><div><i>133</i>        return self.reason == "ok"</div><div><i>134</i></div><div><i>135</i></div><div><i>136</i><strong>def parse_frame(x):</strong></div><div><i>137</i>    """独立验帧。接收端只知道时隙结构，不知道发送端插入了几个 0。"""</div><div><i>138</i>    frame = bits(x)</div><div><i>139</i>    if len(frame) != SLOT_BITS:</div><div><i>140</i>        return Check("length")</div><div><i>141</i>    if not np.array_equal(frame[32:DATA_START], FLAG):</div><div><i>142</i>        return Check("start")</div><div><i>143</i></div><div><i>144</i><span class="comment">    # 结束标志最迟从 228 开始，到 236 之前结束。只认第一个标志，</span></div><div><i>145</i><span class="comment">    # 避免跳过噪声引入的伪标志后反复试 CRC。每个 uint8 元素恰占一字节。</span></div><div><i>146</i>    last_end = DATA_START + BODY_BITS + MAX_STUFF + len(FLAG)</div><div><i>147</i>    search_region = frame[DATA_START:last_end]</div><div><i>148</i>    offset = search_region.tobytes().find(FLAG.tobytes())</div><div><i>149</i>    if not BODY_BITS &lt;= offset &lt;= BODY_BITS + MAX_STUFF:</div><div><i>150</i>        return Check("end")</div><div><i>151</i>    try:</div><div><i>152</i>        protected = destuff(search_region[:offset])</div><div><i>153</i>    except ValueError:</div><div><i>154</i>        return Check("stuff")</div><div><i>155</i>    if len(protected) != BODY_BITS:</div><div><i>156</i>        return Check("length")</div><div><i>157</i></div><div><i>158</i>    candidate = protected[:PAYLOAD_BITS]</div><div><i>159</i>    received_fcs = protected[PAYLOAD_BITS:]</div><div><i>160</i>    if not np.array_equal(fcs_bits(candidate), received_fcs):</div><div><i>161</i>        return Check("crc", candidate)</div><div><i>162</i>    return Check("ok", candidate)</div><div><i>163</i></div><div><i>164</i></div><div><i>165</i><strong>def nrzi_encode(x, initial=0):</strong></div><div><i>166</i>    """看到 0 翻转电平，看到 1 保持。输出是 0/1 电平，还没有变为 ±1。"""</div><div><i>167</i>    if initial not in (0, 1):</div><div><i>168</i>        raise ValueError("initial 必须为 0 或 1")</div><div><i>169</i>    level = initial</div><div><i>170</i>    result = []</div><div><i>171</i>    for bit in bits(x).tolist():</div><div><i>172</i>        if bit == 0:</div><div><i>173</i>            level = 1 - level</div><div><i>174</i>        result.append(level)</div><div><i>175</i>    return np.array(result, dtype=np.uint8)</div><div><i>176</i></div><div><i>177</i></div><div><i>178</i><strong>def nrzi_decode(levels, initial=0):</strong></div><div><i>179</i>    """比较前后电平。第一个电平要与约定初态比较，不能丢掉第一位。"""</div><div><i>180</i>    if initial not in (0, 1):</div><div><i>181</i>        raise ValueError("initial 必须为 0 或 1")</div><div><i>182</i>    previous = initial</div><div><i>183</i>    result = []</div><div><i>184</i>    for current in bits(levels).tolist():</div><div><i>185</i>        result.append(1 if current == previous else 0)</div><div><i>186</i>        previous = current</div><div><i>187</i>    return np.array(result, dtype=np.uint8)</div></pre></details><details id="file4"><summary>ais/wave.py</summary><pre class="source"><div><i>1</i>"""把电平变成波形，再把实中频还原为低速复数 IQ。</div><div><i>2</i></div><div><i>3</i>sps 决定一个符号如何展开。ratio 决定基带和中频之间如何换算。</div><div><i>4</i>两者默认为 8 和 448，下面各函数不会把这两个倍率混用。</div><div><i>5</i>"""</div><div><i>6</i>from functools import lru_cache</div><div><i>7</i>import numpy as np</div><div><i>8</i>from .frame import bits</div><div><i>9</i></div><div><i>10</i></div><div><i>11</i><strong>def rectangular(levels, sps):</strong></div><div><i>12</i>    """NRZI 电平 → 双极性矩形脉冲。例如 [0,1] 在 sps=2 时变成 [-1,-1,1,1]。"""</div><div><i>13</i><span class="comment">    # 使用浮点数 2.0 可以避免无符号整数做 0−1 时溢出成 255。</span></div><div><i>14</i>    bipolar = 2.0 * bits(levels) - 1</div><div><i>15</i>    return np.repeat(bipolar, sps)</div><div><i>16</i></div><div><i>17</i></div><div><i>18</i>@lru_cache(32)</div><div><i>19</i><strong>def gaussian(bt, sps, span):</strong></div><div><i>20</i>    """生成归一化的高斯 FIR 系数。相同参数下只计算一次，请勿原地修改缓存。</div><div><i>21</i></div><div><i>22</i>    t 的单位为符号周期 T。span=4、sps=8 时，采样位置从 −2 到 2，</div><div><i>23</i>    两端都保留，所以共有 4×8+1=33 个系数，中心下标为 16。</div><div><i>24</i>    """</div><div><i>25</i>    half = span * sps // 2</div><div><i>26</i>    time_in_symbols = np.arange(-half, half + 1) / sps</div><div><i>27</i>    exponent = -2 * np.pi**2 * bt**2 * time_in_symbols**2 / np.log(2)</div><div><i>28</i>    taps = np.exp(exponent)</div><div><i>29</i><span class="comment">    # 直流增益设为 1，使一长串 +1 在滤波后仍然为 +1。</span></div><div><i>30</i>    return taps / taps.sum()</div><div><i>31</i></div><div><i>32</i></div><div><i>33</i><strong>def smooth(x, h):</strong></div><div><i>34</i>    """用奇数长度对称 FIR 居中卷积。输出与输入等长，边界采用端点延拓。"""</div><div><i>35</i>    half = len(h) // 2</div><div><i>36</i>    extended = np.pad(x, half, mode="edge")</div><div><i>37</i>    return np.convolve(extended, h, mode="valid")</div><div><i>38</i></div><div><i>39</i></div><div><i>40</i><strong>def msk(shaped, sps, phase=0.0):</strong></div><div><i>41</i>    """频率脉冲 → 连续相位 → 复包络。phase 为累加之前的初相，单位 rad。</div><div><i>42</i></div><div><i>43</i>    调制指数 h=0.5。若连续 S 个点均为 +1，累积相位恰好增加 π/2。</div><div><i>44</i>    第一项输出已经包含第一个增量，接收模板必须使用完全相同的约定。</div><div><i>45</i>    """</div><div><i>46</i>    radians_per_sample = np.pi / (2 * sps)</div><div><i>47</i>    accumulated_phase = phase + np.cumsum(shaped) * radians_per_sample</div><div><i>48</i>    return np.exp(1j * accumulated_phase)</div><div><i>49</i></div><div><i>50</i></div><div><i>51</i><strong>def gmsk(levels, c):</strong></div><div><i>52</i>    """发送与本地参考共用的调制器。输入 N 个电平，输出 N×sps 个复数。"""</div><div><i>53</i>    rectangular_wave = rectangular(levels, c.sps)</div><div><i>54</i>    coefficients = gaussian(c.bt, c.sps, c.span)</div><div><i>55</i>    frequency_pulse = smooth(rectangular_wave, coefficients)</div><div><i>56</i>    return msk(frequency_pulse, c.sps)</div><div><i>57</i></div><div><i>58</i></div><div><i>59</i>@lru_cache(12)</div><div><i>60</i><strong>def cic_fir(ratio, stages):</strong></div><div><i>61</i>    """得到 CIC 的等效有限冲激响应。一个级联单元等价于长度 R 的滑动平均。</div><div><i>62</i></div><div><i>63</i>    N 个这样的矩形窗卷积后，长度是 N(R−1)+1，直流增益为 1。</div><div><i>64</i>    用 FIR 计算可避免长时间浮点积分带来的数值问题。</div><div><i>65</i>    """</div><div><i>66</i>    impulse = np.ones(1)</div><div><i>67</i>    one_stage = np.ones(ratio) / ratio</div><div><i>68</i>    for _ in range(stages):</div><div><i>69</i>        impulse = np.convolve(impulse, one_stage)</div><div><i>70</i>    return impulse</div><div><i>71</i></div><div><i>72</i></div><div><i>73</i><strong>def cic_interpolate(x, c):</strong></div><div><i>74</i>    """把低速复基带提高 R 倍。等价做法为插入 R−1 个零，再与 R·h 卷积。</div><div><i>75</i></div><div><i>76</i>    直观实现见 tests/test_ais.py 的 test_cic_direct_fir。这里跳过与零相乘</div><div><i>77</i>    的部分，每个原始样点直接贡献一段冲激响应，重叠处叠加。</div><div><i>78</i>    """</div><div><i>79</i>    ratio = c.ratio</div><div><i>80</i>    stages = c.stages</div><div><i>81</i>    taps = cic_fir(ratio, stages)</div><div><i>82</i></div><div><i>83</i><span class="comment">    # 插零后每 R 点中只有一个非零点，乘 R 恢复幅度。</span></div><div><i>84</i><span class="comment">    # h 在末尾补零以便按 R 列分块。默认 1342 个系数补至 1344 个。</span></div><div><i>85</i>    zeros_needed = stages * ratio - len(taps)</div><div><i>86</i>    padded_taps = np.pad(ratio * taps, (0, zeros_needed))</div><div><i>87</i>    blocks = padded_taps.reshape(stages, ratio)</div><div><i>88</i></div><div><i>89</i><span class="comment">    # 一行记录一个低速样点间隔对应的 R 个高速点。</span></div><div><i>90</i>    output = np.zeros((len(x) + stages - 1, ratio), dtype=complex)</div><div><i>91</i>    for block_number, block in enumerate(blocks):</div><div><i>92</i><span class="comment">        # x[:, None] 将 x 变成单列，每个输入样点各乘一整行系数。</span></div><div><i>93</i>        contributions = x[:, None] * block</div><div><i>94</i>        output[block_number:block_number + len(x)] += contributions</div><div><i>95</i></div><div><i>96</i><span class="comment">    # 最后一个输入在 (len(x)−1)R 处开始，保留完整尾迹，去掉补齐用的零。</span></div><div><i>97</i>    actual_length = (len(x) - 1) * ratio + len(taps)</div><div><i>98</i>    return output.ravel()[:actual_length]</div><div><i>99</i></div><div><i>100</i></div><div><i>101</i><strong>def cic_decimate(iq, c):</strong></div><div><i>102</i>    """低通后每 R 点取一个样点。只计算要保留的点，跳过另外 R−1 个输出。</div><div><i>103</i></div><div><i>104</i>    windows[m] 为从 mR 开始、长度 gd+1 的一段输入。与翻转的 h 做点积</div><div><i>105</i>    得到卷积在 mR+gd 的值，恰好扣掉收发两个 CIC 合计的群延迟。</div><div><i>106</i>    """</div><div><i>107</i>    taps = cic_fir(c.ratio, c.stages)</div><div><i>108</i>    all_windows = np.lib.stride_tricks.sliding_window_view(iq, len(taps))</div><div><i>109</i>    selected = all_windows[::c.ratio]</div><div><i>110</i><span class="comment">    # 对每行做一次点积。einsum 避免复制全部重叠窗口。</span></div><div><i>111</i>    return np.einsum("ij,j-&gt;i", selected, taps[::-1], optimize=False)</div><div><i>112</i></div><div><i>113</i></div><div><i>114</i>@lru_cache(3)</div><div><i>115</i><strong>def oscillator(length, hz, fs):</strong></div><div><i>116</i>    """复本振 exp(j2πfn/Fs)。正号用于上变频，负号用于下变频。"""</div><div><i>117</i>    sample_number = np.arange(length)</div><div><i>118</i>    return np.exp((2j * np.pi * hz / fs) * sample_number)</div><div><i>119</i></div><div><i>120</i></div><div><i>121</i><strong>def upconvert(iq, c):</strong></div><div><i>122</i>    """取复包络旋转后的实部，即 I·cos − Q·sin。返回一维实数波形。"""</div><div><i>123</i>    carrier = oscillator(len(iq), c.if_hz, c.rf)</div><div><i>124</i>    return (iq * carrier).real.copy()</div><div><i>125</i></div><div><i>126</i></div><div><i>127</i><strong>def downconvert(real_if, c):</strong></div><div><i>128</i>    """下变频产生基带和双频镜像。乘 2 补偿取实部造成的系数 1/2，后接 CIC。"""</div><div><i>129</i>    local_carrier = oscillator(len(real_if), -c.if_hz, c.rf)</div><div><i>130</i>    return (2 * real_if) * local_carrier</div></pre></details><details id="file5"><summary>ais/channel.py</summary><pre class="source"><div><i>1</i>"""信道的两种实现。第一次阅读请先看 propagate、band_noise 和 noise_bins。</div><div><i>2</i></div><div><i>3</i>真实采样率链路使用 34.4064 MHz 实波形。文末的等效链路用于大量重复实验，</div><div><i>4</i>直接求抽取后的复样点。两条路径使用同一套功率定义和随机噪声频点。</div><div><i>5</i>"""</div><div><i>6</i>import numpy as np</div><div><i>7</i>from .wave import cic_fir, oscillator</div><div><i>8</i></div><div><i>9</i></div><div><i>10</i><strong>def propagate(tx, ch, rng):</strong></div><div><i>11</i>    """给 Tx 中的实中频加时延、初相、频移和带限白噪声，返回固定长度实数组。</div><div><i>12</i></div><div><i>13</i>    tx 来自 transmit，ch 为 Channel，rng 为随机数发生器。</div><div><i>14</i>    时延用秒，但插入接收窗口时必须先转换为高速采样点。</div><div><i>15</i>    """</div><div><i>16</i>    if tx.real_if is None:</div><div><i>17</i>        raise ValueError("实中频信道需要完整发射波形，调用 transmit 时请关闭 base_only")</div><div><i>18</i>    config = tx.config</div><div><i>19</i>    delay_samples = round(ch.delay * config.rf)</div><div><i>20</i>    sample_count = len(tx.real_if)</div><div><i>21</i>    end = delay_samples + sample_count</div><div><i>22</i>    if delay_samples &lt; 0 or end &gt; config.length * config.ratio:</div><div><i>23</i>        raise ValueError("信号超出接收窗口")</div><div><i>24</i></div><div><i>25</i><span class="comment">    # 1. 给原来的载波附加一个随时间线性增长的相位。</span></div><div><i>26</i><span class="comment">    # 对 cos(原相位+附加相位) 做和角展开，必须同时用到原波形的正交分量。</span></div><div><i>27</i><span class="comment">    # 正交分量只在信道模拟器内部使用，接收机拿到的是单路实数。</span></div><div><i>28</i>    phase_step = 2 * np.pi * ch.cfo / config.rf</div><div><i>29</i>    extra_phase = ch.phase + np.arange(sample_count) * phase_step</div><div><i>30</i>    carrier = oscillator(sample_count, config.if_hz, config.rf)</div><div><i>31</i>    quadrature = (tx.envelope * carrier).imag</div><div><i>32</i>    shifted = tx.real_if * np.cos(extra_phase) - quadrature * np.sin(extra_phase)</div><div><i>33</i></div><div><i>34</i><span class="comment">    # 2. 根据包络能量求名义帧内实信号平均功率 P。</span></div><div><i>35</i><span class="comment">    # 实带通功率取复包络功率的一半，能量含滤波尾迹，分母使用 256T。</span></div><div><i>36</i>    envelope_energy = np.vdot(tx.envelope, tx.envelope).real</div><div><i>37</i>    nominal_samples = len(tx.base) * config.ratio</div><div><i>38</i>    power = envelope_energy / (2 * nominal_samples)</div><div><i>39</i></div><div><i>40</i><span class="comment">    # 3. 先铺满噪声，再把波形加到对应区间。到达之前也应有噪声。</span></div><div><i>41</i>    received = band_noise(config, ch.esn0, rng, power)</div><div><i>42</i>    received[delay_samples:end] += shifted</div><div><i>43</i>    return received</div><div><i>44</i></div><div><i>45</i></div><div><i>46</i><strong>def noise_bins(c, db, rng, power):</strong></div><div><i>47</i>    """返回正频率通带的 DFT 下标及随机复系数。db 是 Es/N0，power 是 P。</div><div><i>48</i></div><div><i>49</i>    长度 L 的实白噪声经理想 DFT 掩模后，带外系数为零。直接抽取保留的</div><div><i>50</i>    高斯系数，和先生成 L 个白噪声样点再做相同掩模具有相同分布。</div><div><i>51</i>    """</div><div><i>52</i>    length = c.length * c.ratio</div><div><i>53</i>    resolution_hz = c.rf / length        # 默认 25 Hz 一个频格</div><div><i>54</i>    first_bin = int(np.ceil((c.if_hz - c.bandwidth / 2) / resolution_hz))</div><div><i>55</i>    stop_bin = int(np.ceil((c.if_hz + c.bandwidth / 2) / resolution_hz))</div><div><i>56</i>    indices = np.arange(first_bin, stop_bin)</div><div><i>57</i></div><div><i>58</i><span class="comment">    # Es=P/Rs，N0=Es/γ，实白噪声双边谱密度为 N0/2。</span></div><div><i>59</i><span class="comment">    # 乘当前高速采样率，得到带限前每个实样点的方差。</span></div><div><i>60</i>    gamma = 10 ** (db / 10)</div><div><i>61</i>    variance = power * c.rf / (2 * c.rate * gamma)</div><div><i>62</i><span class="comment">    # irfft 自带 1/L 缩放。正频率复系数功率为 L×variance，实虚各分一半。</span></div><div><i>63</i>    unit_noise = rng.normal(size=len(indices)) + 1j * rng.normal(size=len(indices))</div><div><i>64</i>    coefficients = unit_noise * np.sqrt(length * variance / 2)</div><div><i>65</i>    return indices, coefficients</div><div><i>66</i></div><div><i>67</i></div><div><i>68</i><strong>def band_noise(c, db, rng, power=0.5):</strong></div><div><i>69</i>    """得到中频附近总宽 25 kHz 的实噪声。irfft 自动补出共轭负频率。"""</div><div><i>70</i>    length = c.length * c.ratio</div><div><i>71</i>    indices, coefficients = noise_bins(c, db, rng, power)</div><div><i>72</i>    spectrum = np.zeros(length // 2 + 1, dtype=complex)</div><div><i>73</i>    spectrum[indices] = coefficients</div><div><i>74</i>    return np.fft.irfft(spectrum, n=length)</div><div><i>75</i></div><div><i>76</i></div><div><i>77</i><span class="comment"># 以下是加速实验用的等效计算。读懂上面的逐点链路后再看。</span></div><div><i>78</i><strong>def equivalent_noise(c, db, rng, power):</strong></div><div><i>79</i>    """把噪声频点搬到基带，计入 CIC 的增益和抽样相位，直接做低速 IFFT。"""</div><div><i>80</i>    indices, amplitudes = noise_bins(c, db, rng, power)</div><div><i>81</i>    df = c.fs / c.length</div><div><i>82</i>    center_bin = round(c.if_hz / df)</div><div><i>83</i><span class="comment">    # 中频可能不在整数频格上，记录剩余频差，最后在时域补偿。</span></div><div><i>84</i>    offset_hz = center_bin * df - c.if_hz</div><div><i>85</i>    normalized = (indices * df - c.if_hz) / c.rf</div><div><i>86</i></div><div><i>87</i><span class="comment">    # N 个矩形窗的频率响应相乘。收发总延迟补偿使噪声多出半个 gd 的相位。</span></div><div><i>88</i>    gain = (np.sinc(c.ratio * normalized) / np.sinc(normalized)) ** c.stages</div><div><i>89</i>    phase = np.exp(1j * np.pi * normalized * c.gd)</div><div><i>90</i>    base_spectrum = np.zeros(c.length, dtype=complex)</div><div><i>91</i>    destination = (indices - center_bin) % c.length</div><div><i>92</i><span class="comment">    # 系数 2 来自下变频，1/R 来自两种 IFFT 长度的比值。</span></div><div><i>93</i>    base_spectrum[destination] = (2 / c.ratio) * amplitudes * gain * phase</div><div><i>94</i>    correction = np.exp(2j * np.pi * offset_hz / c.fs * np.arange(c.length))</div><div><i>95</i>    return np.fft.ifft(base_spectrum) * correction</div><div><i>96</i></div><div><i>97</i></div><div><i>98</i><strong>def equivalent_power(x, taps, c):</strong></div><div><i>99</i>    """用重叠脉冲的内积求功率，数值等价于直接累加插值波形模平方。"""</div><div><i>100</i><span class="comment">    # GMSK 有单位包络，故对角项直接乘以 len(x)。</span></div><div><i>101</i>    energy = len(x) * np.dot(taps, taps)</div><div><i>102</i>    for lag in range(1, c.stages):</div><div><i>103</i><span class="comment">        # 相隔 lag 个低速点的两个脉冲，在高速网格上相隔 lag*R 个点。</span></div><div><i>104</i>        shift = lag * c.ratio</div><div><i>105</i>        pulse_overlap = np.dot(taps[shift:], taps[:-shift])</div><div><i>106</i>        data_overlap = np.vdot(x[lag:], x[:-lag]).real</div><div><i>107</i>        energy += 2 * pulse_overlap * data_overlap</div><div><i>108</i>    return 0.5 * c.ratio * energy / len(x)</div><div><i>109</i></div><div><i>110</i></div><div><i>111</i><strong>def equivalent_frontend(x, c, ch, rng):</strong></div><div><i>112</i>    """从单位模 GMSK 基带 x 直接求接收端 CIC 输出，忽略下混频负频镜像。</div><div><i>113</i></div><div><i>114</i>    每个输入低速样点只影响附近几个输出。用 j 表示它们的低速下标之差，</div><div><i>115</i>    对收、发两个有限长度的脉冲求重叠内积。详见算法说明的双 CIC 推导。</div><div><i>116</i>    """</div><div><i>117</i>    ratio = c.ratio</div><div><i>118</i>    taps = cic_fir(ratio, c.stages)</div><div><i>119</i>    delay = round(ch.delay * c.rf)</div><div><i>120</i>    last = delay + (len(x) - 1) * ratio + len(taps)</div><div><i>121</i>    if delay &lt; 0 or last &gt; c.length * ratio:</div><div><i>122</i>        raise ValueError("信号超出接收窗口")</div><div><i>123</i></div><div><i>124</i>    power = equivalent_power(x, taps, c)</div><div><i>125</i>    output = equivalent_noise(c, ch.esn0, rng, power)</div><div><i>126</i></div><div><i>127</i><span class="comment">    # 把多普勒分成两份。第一份作用于每个脉冲的起点，第二份作用于脉冲内部。</span></div><div><i>128</i>    omega = 2 * np.pi * ch.cfo / c.rf</div><div><i>129</i>    initial = ch.phase - 2 * np.pi * c.if_hz * delay / c.rf</div><div><i>130</i>    rotated = x * np.exp(1j * (initial + omega * ratio * np.arange(len(x))))</div><div><i>131</i>    tx_pulse = ratio * taps * np.exp(1j * omega * np.arange(len(taps)))</div><div><i>132</i></div><div><i>133</i><span class="comment">    # 两个脉冲均覆盖 0..gd，卷积的有效下标为 0..2gd。</span></div><div><i>134</i>    first_j = (delay - c.gd + ratio - 1) // ratio</div><div><i>135</i>    last_j = (delay + c.gd) // ratio</div><div><i>136</i>    for j in range(first_j, last_j + 1):</div><div><i>137</i>        index = j * ratio + c.gd - delay</div><div><i>138</i>        left = max(0, index - c.gd)</div><div><i>139</i>        right = min(c.gd, index) + 1</div><div><i>140</i>        rx_reversed = taps[index - right + 1:index - left + 1][::-1]</div><div><i>141</i>        weight = np.dot(tx_pulse[left:right], rx_reversed)</div><div><i>142</i></div><div><i>143</i><span class="comment">        # 第 k 个输入贡献到第 k+j 个输出，切片两端都不能越界。</span></div><div><i>144</i>        begin = max(0, -j)</div><div><i>145</i>        end = min(len(rotated), len(output) - j)</div><div><i>146</i>        output[j + begin:j + end] += weight * rotated[begin:end]</div><div><i>147</i></div><div><i>148</i><span class="comment">    # 与实中频 sliding_window_view 一样，丢弃尾部无法覆盖完整窗口的点。</span></div><div><i>149</i>    return output[:c.length - c.gd // ratio]</div></pre></details><details id="file6"><summary>ais/sync.py</summary><pre class="source"><div><i>1</i>"""接收同步。建议先看 synchronize 的 5 步，再回头看每个函数。</div><div><i>2</i></div><div><i>3</i>约定 y 是 CIC 抽取后的连续复数数组。start、coarse、initial_pos 的单位均为</div><div><i>4</i>低速采样点，从帧上升段算起。除以 c.fs 才得到秒。频率全部使用 Hz。</div><div><i>5</i>"""</div><div><i>6</i>from dataclasses import dataclass</div><div><i>7</i>from functools import lru_cache</div><div><i>8</i>import numpy as np</div><div><i>9</i>from .wave import gmsk</div><div><i>10</i>from .frame import prefix, nrzi_encode, SLOT_BITS</div><div><i>11</i></div><div><i>12</i></div><div><i>13</i>@dataclass</div><div><i>14</i><strong>class Sync:</strong></div><div><i>15</i>    """各级估计结果，便于对照粗搜与精估计的效果。"""</div><div><i>16</i>    start: float             # 最终位置，可带小数</div><div><i>17</i>    cfo: float               # 最终频偏估计，带正负号</div><div><i>18</i>    score: float             # 归一化分数。diff 用模，其余方法用模平方</div><div><i>19</i>    coarse: int              # 粗搜索到的帧头</div><div><i>20</i>    coarse_hz: float = 0.0   # 联合粗搜索到的频率</div><div><i>21</i>    initial_pos: float = 0.0 # 第一次精定时位置</div><div><i>22</i></div><div><i>23</i></div><div><i>24</i><strong>def synchronize(y, c, method="mm", fractional=True):</strong></div><div><i>25</i>    """从整个接收窗口中定位一帧。返回 Sync，后续交给 compensate。</div><div><i>26</i></div><div><i>27</i>    diff 直接用 1T 差分峰同时给出时间、频率。mm 和 ml 共用下列流程，</div><div><i>28</i>    区别只在第 4 步。fractional=False 关闭两次定时中的分数峰值细化。</div><div><i>29</i>    """</div><div><i>30</i>    if method == "diff":</div><div><i>31</i>        return differential_detect(y, c)</div><div><i>32</i>    if method not in ("ml", "mm"):</div><div><i>33</i>        raise ValueError("method 只能选 mm、ml 或 diff")</div><div><i>34</i></div><div><i>35</i><span class="comment">    # 1. 同时寻找大致的时间和频率，防止大频偏破坏长序列相关。</span></div><div><i>36</i>    rough_start, coarse_hz, _ = coarse_search(y, c)</div><div><i>37</i></div><div><i>38</i><span class="comment">    # 2. 带着粗频率在粗时间附近逐样点搜索，估出第一次分数起点。</span></div><div><i>39</i>    initial_pos, _ = timing(y, c, rough_start, coarse_hz, fractional)</div><div><i>40</i></div><div><i>41</i><span class="comment">    # 3. 去掉已知调制和粗频率。理想情况下剩下一个缓慢旋转的复单音。</span></div><div><i>42</i>    residual_tone = wipe(y, c, initial_pos, coarse_hz)</div><div><i>43</i></div><div><i>44</i><span class="comment">    # 4. 精估计的是剩余频差，必须加回粗频率才得到总频偏。</span></div><div><i>45</i>    if method == "mm":</div><div><i>46</i>        residual_hz = estimate_mm(residual_tone, c.fs)</div><div><i>47</i>    else:</div><div><i>48</i>        residual_hz = estimate_ml(residual_tone, c.fs)</div><div><i>49</i>    estimated_hz = float(np.clip(coarse_hz + residual_hz, -c.max_cfo, c.max_cfo))</div><div><i>50</i></div><div><i>51</i><span class="comment">    # 5. 用更准的频率更新定时。时延和频偏彼此影响，所以再计算一次。</span></div><div><i>52</i>    start, score = timing(y, c, initial_pos, estimated_hz, fractional)</div><div><i>53</i>    return Sync(start, estimated_hz, score, rough_start, coarse_hz, initial_pos)</div><div><i>54</i></div><div><i>55</i></div><div><i>56</i>@lru_cache(16)</div><div><i>57</i><strong>def reference(c):</strong></div><div><i>58</i>    """使用与发射端相同的调制方式生成已知前缀，不读取未知载荷。"""</div><div><i>59</i>    known_bits = prefix(c)         # 本实验上升段的 8 个零也已知，共 40 位</div><div><i>60</i>    levels = nrzi_encode(known_bits, c.initial)</div><div><i>61</i>    local_wave = gmsk(levels, c)</div><div><i>62</i><span class="comment">    # 两端各去半个符号，减轻截断边界影响。默认由 320 点变成 312 点。</span></div><div><i>63</i>    trim = c.sps // 2</div><div><i>64</i>    return local_wave[trim:-trim]</div><div><i>65</i></div><div><i>66</i></div><div><i>67</i><strong>def bounds(c):</strong></div><div><i>68</i>    """把物理时延换为整数搜索边界，两端向外取整，以免漏掉边缘位置。"""</div><div><i>69</i>    first = int(np.floor(c.delay_min * c.fs))</div><div><i>70</i>    last = int(np.ceil(c.delay_max * c.fs))</div><div><i>71</i>    return first, last</div><div><i>72</i></div><div><i>73</i></div><div><i>74</i><strong>def coarse_search(y, c):</strong></div><div><i>75</i>    """粗搜。每一行是一个候选起点，每一列是一个候选频率。"""</div><div><i>76</i>    first, last = bounds(c)</div><div><i>77</i>    half_symbol = c.sps // 2</div><div><i>78</i></div><div><i>79</i><span class="comment">    # 为了加速，只在粗搜阶段每半个符号取 1 点，临时采样率为 2Rs。</span></div><div><i>80</i>    local = reference(c)[::half_symbol]</div><div><i>81</i>    starts = np.arange(first, last + 1, half_symbol)</div><div><i>82</i><span class="comment">    # 前面的 half_symbol 是模板裁掉的左边界。广播相加得到二维地址表。</span></div><div><i>83</i>    offsets = half_symbol + half_symbol * np.arange(len(local))</div><div><i>84</i>    windows = y[starts[:, None] + offsets]</div><div><i>85</i></div><div><i>86</i><span class="comment">    # 乘模板共轭消去 GMSK。若起点正确，剩余单音的 FFT 会出现明显峰值。</span></div><div><i>87</i>    fft_size = 256</div><div><i>88</i>    coarse_rate = 2 * c.rate</div><div><i>89</i>    frequencies = np.fft.fftfreq(fft_size, d=1 / coarse_rate)</div><div><i>90</i>    half_bin = c.rate / fft_size</div><div><i>91</i>    candidates = np.flatnonzero(abs(frequencies) &lt;= c.max_cfo + half_bin)</div><div><i>92</i>    spectrum = np.fft.fft(windows * local.conj(), fft_size, axis=1)</div><div><i>93</i>    selected = spectrum[:, candidates]</div><div><i>94</i></div><div><i>95</i><span class="comment">    # 按窗口能量和模板能量归一化，避免单纯选中能量大的位置。模板为单位模。</span></div><div><i>96</i>    row_energy = np.sum(abs(windows)**2, axis=1)</div><div><i>97</i>    denominator = np.maximum(1e-18, len(local) * row_energy[:, None])</div><div><i>98</i>    scores = abs(selected)**2 / denominator</div><div><i>99</i>    row, column = np.unravel_index(scores.argmax(), scores.shape)</div><div><i>100</i>    best_hz = frequencies[candidates[column]]</div><div><i>101</i>    return int(starts[row]), float(best_hz), float(scores[row, column])</div><div><i>102</i></div><div><i>103</i></div><div><i>104</i><strong>def parabola(values, i):</strong></div><div><i>105</i>    """已知整数峰下标 i，用左右三个样点拟合抛物线，返回相对 i 的小数偏移。"""</div><div><i>106</i>    if i &lt;= 0 or i &gt;= len(values) - 1:</div><div><i>107</i>        return 0.0</div><div><i>108</i>    left, center, right = values[i - 1:i + 2]</div><div><i>109</i>    curvature = 2 * center - left - right</div><div><i>110</i>    if curvature &lt;= 0:  # 平坦或向上开口时没有可靠的峰顶</div><div><i>111</i>        return 0.0</div><div><i>112</i>    offset = 0.5 * (right - left) / curvature</div><div><i>113</i>    return float(np.clip(offset, -0.5, 0.5))</div><div><i>114</i></div><div><i>115</i></div><div><i>116</i><strong>def timing(y, c, start, freq, fractional=True):</strong></div><div><i>117</i>    """在 start 的 ±1T 内逐点计算归一化相关，返回精细位置和整数峰分数。"""</div><div><i>118</i>    local = reference(c)</div><div><i>119</i>    first, last = bounds(c)</div><div><i>120</i><span class="comment">    # 在合法边界外额外保留一个邻点，仅用于三点拟合。</span></div><div><i>121</i>    left = max(first - 1, round(start) - c.sps)</div><div><i>122</i>    right = min(last + 1, round(start) + c.sps)</div><div><i>123</i>    shifts = np.arange(left, right + 1)</div><div><i>124</i>    sample = np.arange(len(local))</div><div><i>125</i>    windows = y[shifts[:, None] + c.sps // 2 + sample]</div><div><i>126</i></div><div><i>127</i><span class="comment">    # 给模板加上已估频偏，等价于把每段接收数据反向旋转再相关。</span></div><div><i>128</i>    rotated = local * np.exp(2j * np.pi * freq / c.fs * sample)</div><div><i>129</i>    correlation = np.einsum("ij,j-&gt;i", windows, rotated.conj())</div><div><i>130</i>    energy = len(local) * np.sum(abs(windows)**2, axis=1)</div><div><i>131</i>    scores = abs(correlation)**2 / np.maximum(1e-18, energy)</div><div><i>132</i></div><div><i>133</i>    peak = int(scores.argmax())</div><div><i>134</i>    fraction = parabola(scores, peak) if fractional else 0.0</div><div><i>135</i>    position = np.clip(shifts[peak] + fraction, first, last)</div><div><i>136</i>    return float(position), float(scores[peak])</div><div><i>137</i></div><div><i>138</i></div><div><i>139</i><strong>def interpolate(y, pos):</strong></div><div><i>140</i>    """四点三次 Lagrange 插值，把小数位置变成复样点。I、Q 用同一组权重。</div><div><i>141</i></div><div><i>142</i>    如 pos=10.25，k=10，f=0.25，使用第 9、10、11、12 点。</div><div><i>143</i>    f=0 时只有第 k 点的系数为 1，其余都为 0。</div><div><i>144</i>    """</div><div><i>145</i>    k = np.floor(pos).astype(int)</div><div><i>146</i>    f = pos - k</div><div><i>147</i><span class="comment">    # 位置超出数组时重复最近端点，避免负下标意外访问帧尾。</span></div><div><i>148</i>    left = y[np.clip(k - 1, 0, len(y) - 1)]</div><div><i>149</i>    center = y[np.clip(k, 0, len(y) - 1)]</div><div><i>150</i>    right = y[np.clip(k + 1, 0, len(y) - 1)]</div><div><i>151</i>    far_right = y[np.clip(k + 2, 0, len(y) - 1)]</div><div><i>152</i></div><div><i>153</i>    term1 = -left * f * (f - 1) * (f - 2) / 6</div><div><i>154</i>    term2 = center * (f + 1) * (f - 1) * (f - 2) / 2</div><div><i>155</i>    term3 = -right * (f + 1) * f * (f - 2) / 2</div><div><i>156</i>    term4 = far_right * (f + 1) * f * (f - 1) / 6</div><div><i>157</i>    return term1 + term2 + term3 + term4</div><div><i>158</i></div><div><i>159</i></div><div><i>160</i><strong>def wipe(y, c, start, coarse=0.0):</strong></div><div><i>161</i>    """只取已知区，依次消除模板调制和粗频偏，留下残差供精估计。"""</div><div><i>162</i>    local = reference(c)</div><div><i>163</i>    sample = np.arange(len(local))</div><div><i>164</i>    observed = interpolate(y, start + c.sps // 2 + sample)</div><div><i>165</i>    unmodulated = observed * local.conj()</div><div><i>166</i>    return unmodulated * np.exp(-2j * np.pi * coarse / c.fs * sample)</div><div><i>167</i></div><div><i>168</i></div><div><i>169</i><strong>def estimate_mm(z, fs):</strong></div><div><i>170</i>    """Mengali–Morelli 频偏估计。z 为已去调制复单音，fs 为 Hz，返回 Hz。</div><div><i>171</i></div><div><i>172</i>    不同延迟 m 的自相关相角约为 m·ω。相邻两项做共轭积，</div><div><i>173</i>    相角变回 ω，最后按可靠程度加权平均。权窗施加在延迟轴上。</div><div><i>174</i>    """</div><div><i>175</i>    length = len(z)</div><div><i>176</i>    max_lag = length // 2</div><div><i>177</i>    lag = np.arange(1, max_lag + 1)</div><div><i>178</i>    weights = (length - lag) * (length - lag + 1) - max_lag * (length - max_lag)</div><div><i>179</i></div><div><i>180</i><span class="comment">    # full 相关数组的零延迟位于 length−1。保留 R[0] 至 R[max_lag]。</span></div><div><i>181</i>    full = np.correlate(z, z, "full")</div><div><i>182</i>    ac = full[length - 1:length + max_lag]</div><div><i>183</i>    increments = np.angle(ac[1:] * ac[:-1].conj())</div><div><i>184</i>    radians_per_sample = np.dot(weights, increments) / weights.sum()</div><div><i>185</i>    return float(radians_per_sample * fs / (2 * np.pi))</div><div><i>186</i></div><div><i>187</i></div><div><i>188</i><strong>def estimate_ml(z, fs, limit=300.0):</strong></div><div><i>189</i>    """局部频谱峰估计。limit 是残差搜索半宽，默认约 ±300 Hz。"""</div><div><i>190</i><span class="comment">    # 至少补零到原长度的 8 倍，并向上取到 2 的整数次幂。</span></div><div><i>191</i>    size = 1</div><div><i>192</i>    while size &lt; 8 * len(z):</div><div><i>193</i>        size *= 2</div><div><i>194</i>    radius = max(1, int(np.ceil(limit * size / fs)))</div><div><i>195</i>    bins = np.arange(-radius, radius + 1)</div><div><i>196</i><span class="comment">    # FFT 的负频率保存在数组尾部，NumPy 负下标可以直接读取。</span></div><div><i>197</i>    power = abs(np.fft.fft(z, size)[bins])**2</div><div><i>198</i>    peak = int(power.argmax())</div><div><i>199</i>    refined_bin = bins[peak] + parabola(power, peak)</div><div><i>200</i>    return refined_bin * fs / size</div><div><i>201</i></div><div><i>202</i></div><div><i>203</i><strong>def compensate(y, c, sync):</strong></div><div><i>204</i>    """从分数帧头取 256T，再反向旋转消频偏。输出仍为每符号 sps 个复点。"""</div><div><i>205</i>    sample = np.arange(SLOT_BITS * c.sps)</div><div><i>206</i>    aligned = interpolate(y, sync.start + sample)</div><div><i>207</i>    correction = np.exp(-2j * np.pi * sync.cfo / c.fs * sample)</div><div><i>208</i>    return aligned * correction</div><div><i>209</i></div><div><i>210</i></div><div><i>211</i><strong>def differential_detect(y, c):</strong></div><div><i>212</i>    """对照方法。先做 1T 共轭差分消初相，相关峰下标给时间，相角给频偏。"""</div><div><i>213</i>    step = c.sps</div><div><i>214</i>    first, last = bounds(c)</div><div><i>215</i>    local = reference(c)</div><div><i>216</i>    trim = step // 2</div><div><i>217</i>    segment = y[first + trim:last + trim + len(local)]</div><div><i>218</i>    observed_diff = segment[step:] * segment[:-step].conj()</div><div><i>219</i>    local_diff = local[step:] * local[:-step].conj()</div><div><i>220</i>    correlation = np.correlate(observed_diff, local_diff, "valid")</div><div><i>221</i></div><div><i>222</i><span class="comment">    # 累积和之差等于滑动窗口能量，避免重复计算重叠区间。</span></div><div><i>223</i>    energy_sum = np.r_[0.0, np.cumsum(abs(observed_diff)**2)]</div><div><i>224</i>    width = len(local_diff)</div><div><i>225</i>    energy = energy_sum[width:] - energy_sum[:-width]</div><div><i>226</i>    score = abs(correlation) / np.sqrt(np.maximum(1e-20, width * energy))</div><div><i>227</i>    peak = int(score.argmax())</div><div><i>228</i>    start = first + peak</div><div><i>229</i><span class="comment">    # 两点相隔 T，所以相角是 2π·Δf·T。无模糊频偏范围为 ±Rs/2。</span></div><div><i>230</i>    cfo = np.angle(correlation[peak]) * c.rate / (2 * np.pi)</div><div><i>231</i>    return Sync(start, cfo, score[peak], start)</div></pre></details><details id="file7"><summary>ais/viterbi.py</summary><pre class="source"><div><i>1</i>"""16 状态非相干差分 Viterbi。先读 demodulate，再看分支如何打分和回溯。</div><div><i>2</i></div><div><i>3</i>符号下标 k 从 0 开始。用 bk 表示第 k 个 NRZI 电平，取值 0 或 1。</div><div><i>4</i>    源状态  s = [b(k−4), b(k−3), b(k−2), b(k−1)]    共 16 种</div><div><i>5</i>    分支    e = [b(k−4), b(k−3), b(k−2), b(k−1), bk] 共 32 种</div><div><i>6</i>    目标状态 j = [        b(k−3), b(k−2), b(k−1), bk] 共 16 种</div><div><i>7</i>五个电平用于生成局部相位路径。最终比较的是波形路径的差分，不直接比较相角。</div><div><i>8</i>"""</div><div><i>9</i>from functools import lru_cache</div><div><i>10</i>import numpy as np</div><div><i>11</i>from .frame import nrzi_encode</div><div><i>12</i>from .wave import gmsk, gaussian, smooth</div><div><i>13</i></div><div><i>14</i>MEMORY = 4</div><div><i>15</i>STATES = 2 ** MEMORY</div><div><i>16</i>BRANCHES = 2 * STATES</div><div><i>17</i>RX_BT = 0.55   # 额外接收高斯平滑的 BT。与发送端 BT=0.4 分开设置。</div><div><i>18</i>RX_SPAN = 4    # 平滑滤波器总跨度，单位 T</div><div><i>19</i></div><div><i>20</i></div><div><i>21</i><strong>def demodulate(iq, c, mode="joint"):</strong></div><div><i>22</i>    """输入已同步的复基带，输出 NRZI 电平。在 link.decode 中再作 NRZI 逆变换。"""</div><div><i>23</i>    start = initial_state(c)</div><div><i>24</i>    scores = branch_metrics(iq, c, mode)</div><div><i>25</i>    return traceback(scores, start)</div><div><i>26</i></div><div><i>27</i></div><div><i>28</i><strong>def initial_state(c):</strong></div><div><i>29</i>    """仅用已知的前四个上升段零初始化。从第 5 个电平开始由网格判决。"""</div><div><i>30</i>    ramp = np.zeros(MEMORY, dtype=np.uint8)</div><div><i>31</i>    known_levels = nrzi_encode(ramp, c.initial)</div><div><i>32</i><span class="comment">    # 初态 0 时四个零产生 1010，二进制转十进制为 10。初态 1 时为 5。</span></div><div><i>33</i>    state = 0</div><div><i>34</i>    for bit in known_levels:</div><div><i>35</i>        state = 2 * state + int(bit)</div><div><i>36</i>    return state</div><div><i>37</i></div><div><i>38</i></div><div><i>39</i><strong>def transitions():</strong></div><div><i>40</i>    """逐条给出源状态、四位写法、新电平、目标状态、分支号。"""</div><div><i>41</i>    for state in range(STATES):</div><div><i>42</i>        for bit in (0, 1):</div><div><i>43</i>            branch = 2 * state + bit     # 在右侧追加新电平</div><div><i>44</i>            target = branch % STATES    # 去掉最左边的旧电平，只留低四位</div><div><i>45</i>            yield state, format(state, "04b"), bit, target, branch</div><div><i>46</i></div><div><i>47</i></div><div><i>48</i><strong>def rx_filter(x, c):</strong></div><div><i>49</i>    """接收和本地模板做相同的平滑，减小差分乘积中的高频噪声。"""</div><div><i>50</i>    taps = gaussian(RX_BT, c.sps, RX_SPAN)</div><div><i>51</i>    return smooth(x, taps)</div><div><i>52</i></div><div><i>53</i></div><div><i>54</i>@lru_cache(16)</div><div><i>55</i><strong>def templates(c):</strong></div><div><i>56</i>    """预先算出 32 条分支的差分参考。整个仿真同一配置只需做一次。</div><div><i>57</i></div><div><i>58</i>    返回 one、two、end1、end2。行号是分支号 e。one 有 2S 列，另外三个</div><div><i>59</i>    各有 S 列，S=c.sps。end1 和 end2 只给最后一条分支补充末位观测。</div><div><i>60</i>    """</div><div><i>61</i>    paths = []</div><div><i>62</i>    for branch in range(BRANCHES):</div><div><i>63</i><span class="comment">        # 例如分支 13 写作 01101，每位都是一个 NRZI 电平。</span></div><div><i>64</i>        levels = np.array([int(bit) for bit in format(branch, "05b")], dtype=np.uint8)</div><div><i>65</i></div><div><i>66</i><span class="comment">        # GMSK 有记忆。只跟踪五个电平，窗口之外用首尾电平各延拓 3T。</span></div><div><i>67</i><span class="comment">        # 这是有限记忆近似。中间三个码元用于常规度量，末码元用于终止。</span></div><div><i>68</i>        extended = np.pad(levels, 3, mode="edge")</div><div><i>69</i>        local_iq = rx_filter(gmsk(extended, c), c)</div><div><i>70</i>        symbols = local_iq.reshape(-1, c.sps)</div><div><i>71</i><span class="comment">        # 第 0..2 行是左填充，第 3 行是 k−4，第 4..7 行对应 k−3 到 k。</span></div><div><i>72</i>        paths.append(symbols[4:8])</div><div><i>73</i></div><div><i>74</i><span class="comment">    # paths 维度为 (32, 4, S)。只归一化本地模板，接收样点保留其幅度。</span></div><div><i>75</i>    paths = np.array(paths)</div><div><i>76</i>    paths /= np.maximum(abs(paths), 1e-12)</div><div><i>77</i>    a = paths[:, 0]  # k−3</div><div><i>78</i>    b = paths[:, 1]  # k−2</div><div><i>79</i>    d = paths[:, 2]  # k−1</div><div><i>80</i>    last = paths[:, 3]  # k，仅终止时使用</div><div><i>81</i>    one = np.hstack([b * a.conj(), d * b.conj()])</div><div><i>82</i>    two = d * a.conj()</div><div><i>83</i>    return one, two, last * d.conj(), last * b.conj()</div><div><i>84</i></div><div><i>85</i></div><div><i>86</i><strong>def match_all(observed, local):</strong></div><div><i>87</i>    """每个观测窗口与 32 个模板求复内积实部。返回 [窗口数, 32] 的分数表。</div><div><i>88</i></div><div><i>89</i>    写成双层循环时，第 i 行第 e 列就是</div><div><i>90</i>        np.sum(observed[i] * np.conj(local[e])).real</div><div><i>91</i>    einsum 中 i 是窗口，k 是分支，j 是窗口内样点。只对 j 求和。</div><div><i>92</i>    """</div><div><i>93</i>    return np.einsum("ij,kj-&gt;ik", observed, local.conj()).real</div><div><i>94</i></div><div><i>95</i></div><div><i>96</i><strong>def branch_metrics(iq, c, mode="joint"):</strong></div><div><i>97</i>    """计算分支分数 λ。256 个符号减去 4 个初始符号，共 252 行、32 列。</div><div><i>98</i></div><div><i>99</i>    第 0 行对应 k=4，比较码元 1、2、3 的相位变化。新电平 b4 通过</div><div><i>100</i>    高斯成形影响邻近波形。每行偏移一个符号，最后一行对应 k=255。</div><div><i>101</i>    """</div><div><i>102</i>    if mode not in ("1T", "2T", "joint"):</div><div><i>103</i>        raise ValueError("mode 只能选 1T、2T 或 joint")</div><div><i>104</i>    symbols = rx_filter(iq, c).reshape(-1, c.sps)</div><div><i>105</i>    if len(symbols) &lt; MEMORY + 1:</div><div><i>106</i>        raise ValueError("至少需要 5 个符号")</div><div><i>107</i></div><div><i>108</i>    one, two, end1, end2 = templates(c)</div><div><i>109</i>    scores = np.zeros((len(symbols) - MEMORY, BRANCHES))</div><div><i>110</i></div><div><i>111</i>    if mode in ("1T", "joint"):</div><div><i>112</i><span class="comment">        # delay1 的首行是 r2·r1*，下一行是 r3·r2*。相邻两行拼成 2S 列。</span></div><div><i>113</i>        delay1 = symbols[2:-1] * symbols[1:-2].conj()</div><div><i>114</i>        paired = np.hstack([delay1[:-1], delay1[1:]])</div><div><i>115</i><span class="comment">        # 中间每个 1T 差分被两个相邻窗口使用，因此各取一半权重。</span></div><div><i>116</i>        scores += 0.5 * match_all(paired, one)</div><div><i>117</i><span class="comment">        # 第一对和最后一对仅用了一次，需要补上另半份。</span></div><div><i>118</i>        scores[0] += 0.5 * (one[:, :c.sps].conj() @ delay1[0]).real</div><div><i>119</i>        scores[-1] += 0.5 * (one[:, c.sps:].conj() @ delay1[-1]).real</div><div><i>120</i><span class="comment">        # 常规窗口只到倒数第二个码元。额外利用最后一个码元，不强制尾位为 1。</span></div><div><i>121</i>        last_pair = symbols[-1] * symbols[-2].conj()</div><div><i>122</i>        scores[-1] += (end1.conj() @ last_pair).real</div><div><i>123</i></div><div><i>124</i>    if mode in ("2T", "joint"):</div><div><i>125</i><span class="comment">        # 跳过中间一个码元，首行是 r3·r1*，每个窗口只有 S 个差分样点。</span></div><div><i>126</i>        delay2 = symbols[3:-1] * symbols[1:-3].conj()</div><div><i>127</i>        scores += match_all(delay2, two)</div><div><i>128</i>        last_pair = symbols[-1] * symbols[-3].conj()</div><div><i>129</i>        scores[-1] += (end2.conj() @ last_pair).real</div><div><i>130</i></div><div><i>131</i><span class="comment">    # joint 执行以上两个 if，相加后共用一次回溯。</span></div><div><i>132</i>    return scores</div><div><i>133</i></div><div><i>134</i></div><div><i>135</i><strong>def traceback(scores, start_state):</strong></div><div><i>136</i>    """加、比、选，再整帧回溯。相关越大越好，所以每步保留较大值。</div><div><i>137</i></div><div><i>138</i>    想逐个查看目标状态的两条候选路径，见 teaching.py 中的逐状态实现。</div><div><i>139</i>    这里把 16 个目标状态的计算并排执行，用于大批量仿真。</div><div><i>140</i>    """</div><div><i>141</i><span class="comment">    # 除唯一可达初态外，其余状态初始为 −∞。不能全部填 0。</span></div><div><i>142</i>    best = np.full(STATES, -np.inf)</div><div><i>143</i>    best[start_state] = 0.0</div><div><i>144</i>    took_high = np.empty((len(scores), STATES), dtype=bool)</div><div><i>145</i></div><div><i>146</i>    for step, branch_row in enumerate(scores):</div><div><i>147</i><span class="comment">        # 加。每个源状态有 0、1 两条出边，repeat(2) 让累计分数与分支号对齐。</span></div><div><i>148</i>        totals = best.repeat(2) + branch_row</div><div><i>149</i><span class="comment">        # 比。到目标 j 的两条分支编号为 j 和 j+16，前驱为 j//2 和 j//2+8。</span></div><div><i>150</i>        low = totals[:STATES]</div><div><i>151</i>        high = totals[STATES:]</div><div><i>152</i><span class="comment">        # 选。若相等，固定选低编号前驱。每个时刻每个状态只需记录一位。</span></div><div><i>153</i>        took_high[step] = high &gt; low</div><div><i>154</i>        best = np.maximum(low, high)</div><div><i>155</i></div><div><i>156</i><span class="comment">    # 从最终得分最大的状态反推。当前状态最后一位就是本步新进入的电平。</span></div><div><i>157</i>    state = int(best.argmax())</div><div><i>158</i>    result = np.zeros(len(scores) + MEMORY, dtype=np.uint8)</div><div><i>159</i>    for step in range(len(scores) - 1, -1, -1):</div><div><i>160</i>        result[step + MEMORY] = state % 2</div><div><i>161</i>        older_bit = int(took_high[step, state])</div><div><i>162</i>        state = state // 2 + 8 * older_bit</div><div><i>163</i></div><div><i>164</i><span class="comment">    # 回到初态后，将其四位按高位在前的顺序补回，组成完整 256 个电平。</span></div><div><i>165</i>    result[:MEMORY] = [int(bit) for bit in format(state, "04b")]</div><div><i>166</i>    return result</div></pre></details><details id="file8"><summary>ais/teaching.py</summary><pre class="source"><div><i>1</i>"""讲解专用。这里故意用两层 for 循环展开加、比、选，不追求运行速度。</div><div><i>2</i></div><div><i>3</i>main_experiment.py --demo 会核对本文件的逐状态回溯和 viterbi.py 的快速回溯。</div><div><i>4</i>两者共用分支模板，另在第 44 个电平处用逐点乘法核对两条分支的分数。</div><div><i>5</i>"""</div><div><i>6</i>import numpy as np</div><div><i>7</i>from .config import Channel</div><div><i>8</i>from .viterbi import initial_state, rx_filter, templates, traceback, STATES, MEMORY</div><div><i>9</i></div><div><i>10</i></div><div><i>11</i><strong>def example_channel(db, c):</strong></div><div><i>12</i>    """两个演示使用同一个固定例子。若自定义搜索界限，保持真值在界限内。"""</div><div><i>13</i>    delay = float(np.clip(0.00731, c.delay_min, c.delay_max))</div><div><i>14</i>    return Channel(esn0=db, delay=delay, cfo=-min(3900.0, c.max_cfo), phase=1.7)</div><div><i>15</i></div><div><i>16</i></div><div><i>17</i><strong>class Lesson:</strong></div><div><i>18</i>    """把同一段讲解输出到终端和 UTF-8 文本，方便复制数值做笔记。"""</div><div><i>19</i>    def __init__(self, path):</div><div><i>20</i>        self.path = path</div><div><i>21</i>        self.lines = []</div><div><i>22</i></div><div><i>23</i>    def __call__(self, message):</div><div><i>24</i>        print(message)</div><div><i>25</i>        self.lines.append(message)</div><div><i>26</i></div><div><i>27</i>    def finish(self):</div><div><i>28</i>        """运行到最后才写文件，避免把尚未核对完的讲解当成完整输出。"""</div><div><i>29</i>        self.path.write_text("\n".join(self.lines) + "\n", encoding="utf-8")</div><div><i>30</i></div><div><i>31</i></div><div><i>32</i><strong>def show_bits(values):</strong></div><div><i>33</i>    """把一维数组 [0,1,1] 显示为 011，不改变位序。"""</div><div><i>34</i>    return "".join(str(int(bit)) for bit in values)</div><div><i>35</i></div><div><i>36</i></div><div><i>37</i><strong>def walk_trellis(scores, start):</strong></div><div><i>38</i>    """逐个目标状态算路径分，返回判决电平、全部累计分数及完整回溯状态。</div><div><i>39</i></div><div><i>40</i>    history[step, s] 是处理了 step 个新电平之后，到状态 s 的最大累计分数。</div><div><i>41</i>    读者可以在 if low_total &gt;= high_total 处设置条件断点，观察一对候选。</div><div><i>42</i>    """</div><div><i>43</i>    steps = len(scores)</div><div><i>44</i>    history = np.full((steps + 1, STATES), -np.inf)</div><div><i>45</i>    history[0, start] = 0.0</div><div><i>46</i>    previous = np.zeros((steps, STATES), dtype=int)</div><div><i>47</i></div><div><i>48</i><span class="comment">    # 逐行处理分支表，每一行相当于新进入一个电平。</span></div><div><i>49</i>    for step in range(steps):</div><div><i>50</i>        for target in range(STATES):</div><div><i>51</i><span class="comment">            # 固定目标的低四位，在最左边补 0 或 1，就有两个可能的五位分支。</span></div><div><i>52</i>            low_branch = target</div><div><i>53</i>            high_branch = target + STATES</div><div><i>54</i><span class="comment">            # 去掉右侧的新电平，得到各自前驱。</span></div><div><i>55</i>            low_source = low_branch // 2</div><div><i>56</i>            high_source = high_branch // 2</div><div><i>57</i></div><div><i>58</i><span class="comment">            # 加。历史最优累计分数 + 当前分支分数。</span></div><div><i>59</i>            low_total = history[step, low_source] + scores[step, low_branch]</div><div><i>60</i>            high_total = history[step, high_source] + scores[step, high_branch]</div><div><i>61</i></div><div><i>62</i><span class="comment">            # 比、选。相同得分固定选低编号，与快速版的平局规则一致。</span></div><div><i>63</i>            if low_total &gt;= high_total:</div><div><i>64</i>                history[step + 1, target] = low_total</div><div><i>65</i>                previous[step, target] = low_source</div><div><i>66</i>            else:</div><div><i>67</i>                history[step + 1, target] = high_total</div><div><i>68</i>                previous[step, target] = high_source</div><div><i>69</i></div><div><i>70</i><span class="comment">    # 从最后一行挑最高分状态，沿着保存的前驱下标走回起点。</span></div><div><i>71</i>    path = np.zeros(steps + 1, dtype=int)</div><div><i>72</i>    path[-1] = history[-1].argmax()</div><div><i>73</i>    for step in range(steps - 1, -1, -1):</div><div><i>74</i>        path[step] = previous[step, path[step + 1]]</div><div><i>75</i></div><div><i>76</i><span class="comment">    # 初态给前四位，此后每经过一条分支就多得到一位。</span></div><div><i>77</i>    output = [int(bit) for bit in format(path[0], "04b")]</div><div><i>78</i>    for state in path[1:]:</div><div><i>79</i>        output.append(state % 2)</div><div><i>80</i>    return np.array(output, dtype=np.uint8), history, path</div><div><i>81</i></div><div><i>82</i></div><div><i>83</i><strong>def score_one_branch(symbols, c, k, branch):</strong></div><div><i>84</i>    """不用批量矩阵运算，单算内部某个 k 的一条分支。首末行有专用权重，略过。"""</div><div><i>85</i>    if not MEMORY &lt; k &lt; len(symbols) - 1:</div><div><i>86</i>        raise ValueError("演示只选普通内部窗口，要求 4 &lt; k &lt; 最后一个下标")</div><div><i>87</i>    one, two, _, _ = templates(c)</div><div><i>88</i><span class="comment">    # 各取一个符号的复波形，逐点相乘，得到 3 组差分观测。</span></div><div><i>89</i>    first = symbols[k - 3]</div><div><i>90</i>    middle = symbols[k - 2]</div><div><i>91</i>    last = symbols[k - 1]</div><div><i>92</i>    observed_a = middle * first.conj()</div><div><i>93</i>    observed_b = last * middle.conj()</div><div><i>94</i>    observed_c = last * first.conj()</div><div><i>95</i></div><div><i>96</i><span class="comment">    # 本地 1T 模板的左右两段各长 S 点，2T 模板长 S 点。</span></div><div><i>97</i>    ref_a = one[branch, :c.sps]</div><div><i>98</i>    ref_b = one[branch, c.sps:]</div><div><i>99</i>    ref_c = two[branch]</div><div><i>100</i><span class="comment">    # Re{D·P*} = I_D I_P + Q_D Q_P。相位越接近，得分越大。</span></div><div><i>101</i>    a = np.sum((observed_a * ref_a.conj()).real)</div><div><i>102</i>    b = np.sum((observed_b * ref_b.conj()).real)</div><div><i>103</i>    d = np.sum((observed_c * ref_c.conj()).real)</div><div><i>104</i>    return a, b, d</div><div><i>105</i></div><div><i>106</i></div><div><i>107</i><strong>def explain_survivor(iq, c, tables, log):</strong></div><div><i>108</i>    """选择最终回溯路径上的一个状态，打印其两条候选分支，核验每步分数。"""</div><div><i>109</i>    start = initial_state(c)</div><div><i>110</i>    joint = tables["joint"]</div><div><i>111</i>    slow_levels, history, path = walk_trellis(joint, start)</div><div><i>112</i>    fast_levels = traceback(joint, start)</div><div><i>113</i>    np.testing.assert_array_equal(slow_levels, fast_levels)</div><div><i>114</i></div><div><i>115</i><span class="comment">    # k=43 是第 44 个电平。前四位构成初态，所以行下标为 39。</span></div><div><i>116</i>    k = 43</div><div><i>117</i>    step = k - MEMORY</div><div><i>118</i>    target = path[step + 1]</div><div><i>119</i>    log(f"\n展开 k={k}，分数表行号 {step}，目标状态 {target}（{target:04b}）")</div><div><i>120</i>    log(f"模板比较的是码元 {k-3}、{k-2}、{k-1} 的整段波形。")</div><div><i>121</i>    symbols = rx_filter(iq, c).reshape(-1, c.sps)</div><div><i>122</i></div><div><i>123</i>    for branch in (target, target + STATES):</div><div><i>124</i>        source = branch // 2</div><div><i>125</i>        a, b, d = score_one_branch(symbols, c, k, branch)</div><div><i>126</i>        one_score = (a + b) / 2</div><div><i>127</i>        two_score = d</div><div><i>128</i>        joint_score = one_score + two_score</div><div><i>129</i>        for mode, score in (("1T", one_score), ("2T", two_score), ("joint", joint_score)):</div><div><i>130</i>            np.testing.assert_allclose(score, tables[mode][step, branch], atol=1e-10)</div><div><i>131</i>        old = history[step, source]</div><div><i>132</i>        log(f"分支 {branch:02d}（{branch:05b}），前驱 {source:02d}（{source:04b}），追加 {branch%2}")</div><div><i>133</i>        log(f"  1T=({a:.5f} + {b:.5f})/2 = {one_score:.5f}，2T={d:.5f}")</div><div><i>134</i>        log(f"  历史 {old:.5f} + 联合分支 {joint_score:.5f} = 候选 {old+joint_score:.5f}")</div><div><i>135</i></div><div><i>136</i>    log(f"保留前驱 {path[step]}，目标累计分数 {history[step+1, target]:.5f}。")</div><div><i>137</i>    log(f"回溯到此时，取目标状态最低位 {target%2}，得到的是 NRZI 电平。")</div><div><i>138</i>    log(f"逐状态版与快速版的全部 {len(fast_levels)} 个电平一致。")</div></pre></details><details id="file9"><summary>ais/link.py</summary><pre class="source"><div><i>1</i>"""两条公开接口 transmit 和 receive。把接收链路拆开，可直接接入已有 IQ 数据。"""</div><div><i>2</i>from dataclasses import dataclass</div><div><i>3</i>import numpy as np</div><div><i>4</i>from .config import Config</div><div><i>5</i>from .frame import build_frame, nrzi_encode, nrzi_decode, parse_frame, Check</div><div><i>6</i>from .wave import gmsk, cic_interpolate, upconvert, downconvert, cic_decimate</div><div><i>7</i>from .sync import Sync, synchronize, compensate</div><div><i>8</i>from .viterbi import demodulate</div><div><i>9</i></div><div><i>10</i></div><div><i>11</i>@dataclass</div><div><i>12</i><strong>class Tx:</strong></div><div><i>13</i>    """发射端中间量。长度按 Config 默认值标注。"""</div><div><i>14</i>    config: Config</div><div><i>15</i>    frame: np.ndarray              # 256 个线上数据位</div><div><i>16</i>    levels: np.ndarray             # 256 个 NRZI 电平</div><div><i>17</i>    base: np.ndarray               # 2048 个低速复数</div><div><i>18</i>    envelope: np.ndarray | None    # 918398 个高速复数，含 CIC 尾迹</div><div><i>19</i>    real_if: np.ndarray | None     # 918398 个实数，单位采样间隔 1/c.rf</div><div><i>20</i></div><div><i>21</i></div><div><i>22</i>@dataclass</div><div><i>23</i><strong>class Rx:</strong></div><div><i>24</i>    """接收结果。check.ok 确定是否可以使用 check.payload。"""</div><div><i>25</i>    sync: Sync</div><div><i>26</i>    levels: np.ndarray             # Viterbi 判决的 NRZI 电平</div><div><i>27</i>    frame: np.ndarray              # 逆 NRZI 后的 256 位，可与 Tx.frame 比较</div><div><i>28</i>    check: Check                   # 标志、去填充、长度和 CRC 的检查结果</div><div><i>29</i>    delay_s: float                 # 从接收窗口开始计时，单位秒</div><div><i>30</i></div><div><i>31</i></div><div><i>32</i><strong>def transmit(payload, c=Config(), *, base_only=False):</strong></div><div><i>33</i>    """输入 168 个按发送顺序排列的比特。默认生成完整实波形，返回 Tx。"""</div><div><i>34</i>    frame = build_frame(payload, c)            # 组帧，内含 FCS 和位填充</div><div><i>35</i>    levels = nrzi_encode(frame, c.initial)     # 数据位变为电平</div><div><i>36</i>    base = gmsk(levels, c)                     # 矩形脉冲 → 高斯滤波 → 连续相位</div><div><i>37</i>    if base_only:</div><div><i>38</i><span class="comment">        # 等效实验会在低速端计算两级 CIC 的共同作用，无需存两条长数组。</span></div><div><i>39</i>        return Tx(c, frame, levels, base, None, None)</div><div><i>40</i>    envelope = cic_interpolate(base, c)        # 提高采样率，仍为复包络</div><div><i>41</i>    real_if = upconvert(envelope, c)           # 混频并取实部</div><div><i>42</i>    return Tx(c, frame, levels, base, envelope, real_if)</div><div><i>43</i></div><div><i>44</i></div><div><i>45</i><strong>def frontend(real_if, c):</strong></div><div><i>46</i>    """接收前端。输入整段实信号，输出包含前后噪声的低速复数窗口。"""</div><div><i>47</i>    mixed = downconvert(real_if, c)</div><div><i>48</i>    return cic_decimate(mixed, c)</div><div><i>49</i></div><div><i>50</i></div><div><i>51</i><strong>def decode(iq, sync, c, mode="joint"):</strong></div><div><i>52</i>    """输入已经切帧、补偿过频偏的 IQ。sync 在此仅用于返回估计值。"""</div><div><i>53</i>    levels = demodulate(iq, c, mode)</div><div><i>54</i>    frame = nrzi_decode(levels, c.initial)</div><div><i>55</i>    check = parse_frame(frame)</div><div><i>56</i>    delay_seconds = sync.start / c.fs</div><div><i>57</i>    return Rx(sync, levels, frame, check, delay_seconds)</div><div><i>58</i></div><div><i>59</i></div><div><i>60</i><strong>def receive_baseband(y, c=Config(), mode="joint", method="mm"):</strong></div><div><i>61</i>    """从已抽取但尚未切帧的低速 IQ 开始。两种实验共用相同的同步和解调。"""</div><div><i>62</i>    sync = synchronize(y, c, method)       # 估计时延与载波频偏</div><div><i>63</i>    aligned = compensate(y, c, sync)      # 分数取样及反向旋转，取出 256T</div><div><i>64</i>    return decode(aligned, sync, c, mode)</div><div><i>65</i></div><div><i>66</i></div><div><i>67</i><strong>def receive(real_if, c=Config(), mode="joint", method="mm"):</strong></div><div><i>68</i>    """完整接收机。只需要实波形和公开配置，不接收真实时延、频偏、初相或载荷。</div><div><i>69</i></div><div><i>70</i>    mode 控制解调，可选 1T、2T、joint。method 控制同步，可选 diff、mm、ml。</div><div><i>71</i>    """</div><div><i>72</i>    baseband_window = frontend(real_if, c)</div><div><i>73</i>    return receive_baseband(baseband_window, c, mode, method)</div></pre></details><details id="file10"><summary>ais/experiment.py</summary><pre class="source"><div><i>1</i>"""Monte Carlo 仿真。先看 chunk 的逐帧循环，再看 sweep 如何汇总不同信噪比。"""</div><div><i>2</i>import csv</div><div><i>3</i>import math</div><div><i>4</i>from pathlib import Path</div><div><i>5</i>from collections import Counter</div><div><i>6</i>from concurrent.futures import ProcessPoolExecutor</div><div><i>7</i>import numpy as np</div><div><i>8</i>from .frame import generate_payload, DATA_START, PAYLOAD_BITS, SLOT_BITS</div><div><i>9</i>from .link import transmit, receive, decode</div><div><i>10</i>from .config import Channel</div><div><i>11</i>from .channel import propagate, equivalent_frontend</div><div><i>12</i>from .sync import (synchronize, compensate, differential_detect, estimate_mm,</div><div><i>13</i>                   estimate_ml, wipe, timing)</div><div><i>14</i></div><div><i>15</i></div><div><i>16</i><strong>def chunk(args):</strong></div><div><i>17</i>    """执行一个帧号区间 [start, stop)。一个进程可以连续处理多个区间。"""</div><div><i>18</i>    config, db, seed, start, stop, real, modes = args</div><div><i>19</i>    stats = {mode: Counter() for mode in modes}</div><div><i>20</i>    diagnostic_counts = Counter()</div><div><i>21</i></div><div><i>22</i>    for index in range(start, stop):</div><div><i>23</i><span class="comment">        # 每帧单独派生随机流。改变进程数只影响分块方式，不改变本帧输入。</span></div><div><i>24</i>        db_key = int(round(db * 100000))</div><div><i>25</i>        rng = np.random.default_rng([seed, db_key, index])</div><div><i>26</i>        payload = generate_payload(rng)</div><div><i>27</i>        tx = transmit(payload, config, base_only=not real)</div><div><i>28</i>        positions = payload_positions(tx.frame)</div><div><i>29</i>        channel = Channel.random(db, rng, config)</div><div><i>30</i></div><div><i>31</i>        if real:</div><div><i>32</i><span class="comment">            # 完整链路。按真实采样率生成一帧，接收端只看到带噪实信号。</span></div><div><i>33</i>            mode = modes[0]</div><div><i>34</i>            samples = propagate(tx, channel, rng)</div><div><i>35</i>            rx = receive(samples, config, mode)</div><div><i>36</i>            accumulate(stats[mode], rx, tx, payload, positions, channel, config)</div><div><i>37</i>            del samples, tx  # 及早释放高速数组，降低并行运行时的内存占用</div><div><i>38</i>        else:</div><div><i>39</i><span class="comment">            # 配对链路。只产生一次噪声，只同步一次，再比较不同的分支度量。</span></div><div><i>40</i>            window = equivalent_frontend(tx.base, config, channel, rng)</div><div><i>41</i>            sync = synchronize(window, config)</div><div><i>42</i>            diagnostics(diagnostic_counts, window, sync, channel, config)</div><div><i>43</i>            aligned = compensate(window, config, sync)</div><div><i>44</i>            for mode in modes:</div><div><i>45</i>                rx = decode(aligned, sync, config, mode)</div><div><i>46</i>                accumulate(stats[mode], rx, tx, payload, positions, channel, config)</div><div><i>47</i>    return stats, diagnostic_counts</div><div><i>48</i></div><div><i>49</i></div><div><i>50</i><strong>def payload_positions(frame):</strong></div><div><i>51</i>    """找出发送帧中 168 个原始数据位所在的位置。只给统计器使用。</div><div><i>52</i></div><div><i>53</i>    这样即使接收端没找到结束标志，仍能计入相应的位错误，避免只对成功包算 BER。</div><div><i>54</i>    """</div><div><i>55</i>    index = DATA_START</div><div><i>56</i>    ones = 0</div><div><i>57</i>    positions = []</div><div><i>58</i>    for _ in range(PAYLOAD_BITS):</div><div><i>59</i>        positions.append(index)</div><div><i>60</i>        ones = ones + 1 if frame[index] else 0</div><div><i>61</i>        index += 1</div><div><i>62</i>        if ones == 5:</div><div><i>63</i>            index += 1  # 跳过发送端确实插入的零</div><div><i>64</i>            ones = 0</div><div><i>65</i>    return positions</div><div><i>66</i></div><div><i>67</i></div><div><i>68</i><strong>def accumulate(count, rx, tx, p, pos, ch, c):</strong></div><div><i>69</i>    """累计一帧。p 是真实载荷，pos 是它在发送帧中的下标，ch 是信道真值。"""</div><div><i>70</i><span class="comment">    # 真实数据不同但 CRC 恰巧通过的情形也属于错包。</span></div><div><i>71</i>    undetected = rx.check.ok and not np.array_equal(rx.check.payload, p)</div><div><i>72</i>    count["frames"] += 1</div><div><i>73</i>    count["bit_errors"] += int(np.count_nonzero(rx.frame[pos] != p))</div><div><i>74</i>    count["frame_bit_errors"] += int(np.count_nonzero(rx.frame != tx.frame))</div><div><i>75</i>    count["packets"] += int(not rx.check.ok or undetected)</div><div><i>76</i>    count["undetected"] += int(undetected)</div><div><i>77</i>    count[rx.check.reason] += 1</div><div><i>78</i></div><div><i>79</i><span class="comment">    # 实际时延受到中频样点量化，因此与落在采样网格上的值比较。</span></div><div><i>80</i>    true_delay = round(ch.delay * c.rf) / c.rf</div><div><i>81</i>    error_seconds = rx.delay_s - true_delay</div><div><i>82</i>    count["dt2"] += (1e6 * error_seconds)**2</div><div><i>83</i>    count["df2"] += (rx.sync.cfo - ch.cfo)**2</div><div><i>84</i>    count["miss"] += int(abs(error_seconds) * c.rate &gt;= 0.5)</div><div><i>85</i></div><div><i>86</i></div><div><i>87</i><strong>def diagnostics(count, y, sync, ch, c):</strong></div><div><i>88</i>    """对同一观测做同步算法对照。真值只用于算误差，不参与估计。"""</div><div><i>89</i>    baseline = differential_detect(y, c)</div><div><i>90</i>    target = round(ch.delay * c.rf) / c.ratio</div><div><i>91</i>    integer, _ = timing(y, c, sync.start, sync.cfo, fractional=False)</div><div><i>92</i>    positions = {"diff": baseline.start, "half": sync.coarse,</div><div><i>93</i>                 "integer": integer, "fine": sync.start}</div><div><i>94</i>    for name, position in positions.items():</div><div><i>95</i>        error = (position - target) / c.fs</div><div><i>96</i>        squared_us = (error * 1e6)**2</div><div><i>97</i>        count[name + "_dt2"] += squared_us</div><div><i>98</i><span class="comment">        # 定时误差达到半个符号视为失锁，另外保存锁定部分的平方误差。</span></div><div><i>99</i>        if abs(error) * c.rate &gt;= 0.5:</div><div><i>100</i>            count[name + "_miss"] += 1</div><div><i>101</i>        else:</div><div><i>102</i>            count[name + "_locked2"] += squared_us</div><div><i>103</i></div><div><i>104</i><span class="comment">    # 单延迟不使用粗频率。两种精估计共用第一次定时结果和粗频率。</span></div><div><i>105</i>    tone = wipe(y, c, sync.initial_pos)</div><div><i>106</i>    lag_correlation = np.vdot(tone[:-c.sps], tone[c.sps:])</div><div><i>107</i>    lag_hz = np.angle(lag_correlation) * c.rate / (2 * np.pi)</div><div><i>108</i>    coarse_hz = sync.coarse_hz</div><div><i>109</i>    residual = tone * np.exp(-2j * np.pi * coarse_hz / c.fs * np.arange(len(tone)))</div><div><i>110</i>    mm_hz = coarse_hz + estimate_mm(residual, c.fs)</div><div><i>111</i>    ml_hz = coarse_hz + estimate_ml(residual, c.fs)</div><div><i>112</i>    estimates = {"diff": baseline.cfo, "lag": lag_hz,</div><div><i>113</i>                 "mm": np.clip(mm_hz, -c.max_cfo, c.max_cfo),</div><div><i>114</i>                 "ml": np.clip(ml_hz, -c.max_cfo, c.max_cfo)}</div><div><i>115</i>    for name, estimate in estimates.items():</div><div><i>116</i>        error_hz = float(estimate - ch.cfo)</div><div><i>117</i>        count[name + "_df2"] += error_hz**2</div><div><i>118</i>        count[name + "_large"] += int(abs(error_hz) &gt; 100)</div><div><i>119</i>    count["frames"] += 1</div><div><i>120</i></div><div><i>121</i></div><div><i>122</i><strong>def wilson(k, n):</strong></div><div><i>123</i>    """n 个独立包中错 k 包，给出双侧 95% Wilson 区间。k=0 时上限仍大于 0。"""</div><div><i>124</i>    probability = k / n</div><div><i>125</i>    z = 1.95996398454</div><div><i>126</i>    scale = 1 + z * z / n</div><div><i>127</i>    center = (probability + z * z / (2 * n)) / scale</div><div><i>128</i>    variance = probability * (1 - probability) + z * z / (4 * n)</div><div><i>129</i>    half_width = z * math.sqrt(variance / n) / scale</div><div><i>130</i>    return max(0.0, center - half_width), min(1.0, center + half_width)</div><div><i>131</i></div><div><i>132</i></div><div><i>133</i><strong>def summary(db, mode, s):</strong></div><div><i>134</i>    """把一档的累计次数转换为 BER、PER 和均方根误差。"""</div><div><i>135</i>    n = s["frames"]</div><div><i>136</i>    low, high = wilson(s["packets"], n)</div><div><i>137</i>    row = {</div><div><i>138</i>        "esn0_db": db, "mode": mode, "frames": n,</div><div><i>139</i>        "bit_errors": s["bit_errors"],</div><div><i>140</i>        "ber168": s["bit_errors"] / (PAYLOAD_BITS * n),</div><div><i>141</i>        "ber256": s["frame_bit_errors"] / (SLOT_BITS * n),</div><div><i>142</i>        "packet_errors": s["packets"], "per": s["packets"] / n,</div><div><i>143</i>        "per_lo95": low, "per_hi95": high,</div><div><i>144</i>        "timing_rmse_us": math.sqrt(s["dt2"] / n),</div><div><i>145</i>        "cfo_rmse_hz": math.sqrt(s["df2"] / n),</div><div><i>146</i>    }</div><div><i>147</i>    for key in ("miss", "start", "end", "stuff", "length", "crc", "undetected"):</div><div><i>148</i>        row[key] = s[key]</div><div><i>149</i>    return row</div><div><i>150</i></div><div><i>151</i></div><div><i>152</i><strong>def diag_summary(db, s):</strong></div><div><i>153</i>    """锁定后的 RMSE 分母要扣掉失锁数。全部失锁时用 NaN 表示无有效样本。"""</div><div><i>154</i>    n = s["frames"]</div><div><i>155</i>    row = dict(esn0_db=db, frames=n)</div><div><i>156</i>    for name in ("diff", "half", "integer", "fine"):</div><div><i>157</i>        lost = s[name + "_miss"]</div><div><i>158</i>        row[name + "_miss"] = lost</div><div><i>159</i>        row[name + "_us"] = math.sqrt(s[name + "_dt2"] / n)</div><div><i>160</i>        locked = n - lost</div><div><i>161</i>        row[name + "_locked_us"] = math.sqrt(s[name + "_locked2"] / locked) if locked else math.nan</div><div><i>162</i>    for name in ("diff", "lag", "mm", "ml"):</div><div><i>163</i>        row[name + "_hz"] = math.sqrt(s[name + "_df2"] / n)</div><div><i>164</i>        row[name + "_over100"] = s[name + "_large"]</div><div><i>165</i>    return row</div><div><i>166</i></div><div><i>167</i></div><div><i>168</i><strong>def save_csv(path, rows):</strong></div><div><i>169</i>    """沿用字典字段顺序，输出带 UTF-8 标记的表格，便于 Windows 阅读。"""</div><div><i>170</i>    with Path(path).open("w", newline="", encoding="utf-8-sig") as out:</div><div><i>171</i>        writer = csv.DictWriter(out, fieldnames=rows[0].keys())</div><div><i>172</i>        writer.writeheader()</div><div><i>173</i>        writer.writerows(rows)</div><div><i>174</i></div><div><i>175</i></div><div><i>176</i><strong>def sweep(c, dbs, frames, seed, workers, real, output, mode="joint"):</strong></div><div><i>177</i>    """依次仿真多个信噪比。先合并各块的原始计数，再归一化，避免小块权重过大。"""</div><div><i>178</i>    output.mkdir(exist_ok=True, parents=True)</div><div><i>179</i>    modes = [mode] if real else ["1T", "2T", "joint"]</div><div><i>180</i>    filename = "ais_if.csv" if real else "compare.csv"</div><div><i>181</i>    rows = []</div><div><i>182</i>    diag_rows = []</div><div><i>183</i>    pool = ProcessPoolExecutor(workers) if workers &gt; 1 else None</div><div><i>184</i>    try:</div><div><i>185</i>        for db in dbs:</div><div><i>186</i><span class="comment">            # 每个进程约分到 4 个小块，以平衡不同进程的耗时。</span></div><div><i>187</i>            size = max(1, math.ceil(frames / (workers * 4)))</div><div><i>188</i>            jobs = []</div><div><i>189</i>            for begin in range(0, frames, size):</div><div><i>190</i>                stop = min(begin + size, frames)</div><div><i>191</i>                jobs.append((c, db, seed, begin, stop, real, modes))</div><div><i>192</i>            results = pool.map(chunk, jobs) if pool else map(chunk, jobs)</div><div><i>193</i></div><div><i>194</i>            totals = {name: Counter() for name in modes}</div><div><i>195</i>            diag = Counter()</div><div><i>196</i>            for stats, diagnostic_counts in results:</div><div><i>197</i>                for name in modes:</div><div><i>198</i>                    totals[name].update(stats[name])</div><div><i>199</i>                diag.update(diagnostic_counts)</div><div><i>200</i></div><div><i>201</i>            for name in modes:</div><div><i>202</i>                row = summary(db, name, totals[name])</div><div><i>203</i>                rows.append(row)</div><div><i>204</i>                print(f"{db:5.1f} dB  {name:5}  BER168={row['ber168']:.6g}  "</div><div><i>205</i>                      f"PER={row['per']:.6g} ({row['packet_errors']}/{frames})  "</div><div><i>206</i>                      f"CFO RMSE={row['cfo_rmse_hz']:.2f} Hz", flush=True)</div><div><i>207</i><span class="comment">            # 每跑完一档就落盘，便于长时间运行时先查看已有结果。</span></div><div><i>208</i>            save_csv(output / filename, rows)</div><div><i>209</i>            if not real:</div><div><i>210</i>                diag_rows.append(diag_summary(db, diag))</div><div><i>211</i>                save_csv(output / "sync.csv", diag_rows)</div><div><i>212</i>    finally:</div><div><i>213</i>        if pool:</div><div><i>214</i>            pool.shutdown()</div><div><i>215</i>    return rows</div></pre></details><details id="file11"><summary>ais/cli.py</summary><pre class="source"><div><i>1</i>"""两个入口共用的命令行参数。只负责读取配置和记录实验条件，不处理波形。"""</div><div><i>2</i>import argparse</div><div><i>3</i>from dataclasses import asdict</div><div><i>4</i>from pathlib import Path</div><div><i>5</i>import json</div><div><i>6</i>import platform</div><div><i>7</i>import numpy as np</div><div><i>8</i>from .config import Config</div><div><i>9</i>from .experiment import save_csv</div><div><i>10</i>from .viterbi import transitions</div><div><i>11</i></div><div><i>12</i></div><div><i>13</i><strong>def options(real):</strong></div><div><i>14</i>    """real=True 生成完整实中频，False 在低速端对比三种分支度量。"""</div><div><i>15</i>    name = "AIS 实中频收发" if real else "差分 Viterbi 配对仿真"</div><div><i>16</i>    parser = argparse.ArgumentParser(</div><div><i>17</i>        description=name, formatter_class=argparse.ArgumentDefaultsHelpFormatter</div><div><i>18</i>    )</div><div><i>19</i>    parser.add_argument("--demo", action="store_true", help="只讲解一帧，默认 8 dB、种子 42")</div><div><i>20</i>    parser.add_argument("--frames", type=int, default=20 if real else 100, help="批量模式每档帧数")</div><div><i>21</i>    parser.add_argument("--snr", nargs="+", type=float, help="Es/N0，dB。演示时只填一档")</div><div><i>22</i>    parser.add_argument("--workers", type=int, default=1, help="批量仿真进程数")</div><div><i>23</i>    parser.add_argument("--seed", type=int, help="随机种子。相同参数和种子可以重复实验")</div><div><i>24</i>    parser.add_argument("--out", type=Path, default=Path("runs"), help="写出目录")</div><div><i>25</i>    defaults = Config()</div><div><i>26</i>    parser.add_argument("--initial", type=int, choices=[0, 1], default=0, help="NRZI 初始电平")</div><div><i>27</i>    parser.add_argument("--first", type=int, choices=[0, 1], default=0, help="训练首位")</div><div><i>28</i>    parser.add_argument("--if-hz", type=float, default=defaults.if_hz, help="中频 Hz")</div><div><i>29</i>    parser.add_argument("--bt", type=float, default=defaults.bt, help="发送高斯 BT 积")</div><div><i>30</i>    parser.add_argument("--span", type=int, default=defaults.span, help="高斯滤波器总跨度，单位 T")</div><div><i>31</i>    parser.add_argument("--sps", type=int, default=defaults.sps, help="每符号基带采样点数")</div><div><i>32</i>    parser.add_argument("--ratio", type=int, default=defaults.ratio, help="CIC 倍率")</div><div><i>33</i>    parser.add_argument("--stages", type=int, default=defaults.stages, help="CIC 级数")</div><div><i>34</i>    if real:</div><div><i>35</i>        parser.add_argument("--mode", choices=["1T", "2T", "joint"], default="joint",</div><div><i>36</i>                            help="非相干差分度量")</div><div><i>37</i>    args = parser.parse_args()</div><div><i>38</i></div><div><i>39</i>    if args.seed is None:</div><div><i>40</i>        args.seed = 42 if args.demo else (20261213 if real else 20261214)</div><div><i>41</i>    if args.snr is None:</div><div><i>42</i>        args.snr = [8.0] if args.demo else [4.5, 6., 8., 9., 10., 12., 15., 20.]</div><div><i>43</i>    if args.demo and len(args.snr) != 1:</div><div><i>44</i>        parser.error("逐步演示只处理一帧，请只给出一个信噪比")</div><div><i>45</i>    if min(args.frames, args.workers) &lt; 1 or args.seed &lt; 0:</div><div><i>46</i>        parser.error("帧数与进程数必须为正整数，随机种子不能为负")</div><div><i>47</i>    if not all(4.5 &lt;= db &lt;= 20 for db in args.snr):</div><div><i>48</i>        parser.error("Es/N0 需在 4.5 到 20 dB 之间")</div><div><i>49</i></div><div><i>50</i>    config = Config(initial=args.initial, first=args.first, if_hz=args.if_hz,</div><div><i>51</i>                    bt=args.bt, span=args.span, sps=args.sps,</div><div><i>52</i>                    ratio=args.ratio, stages=args.stages)</div><div><i>53</i>    args.out.mkdir(exist_ok=True, parents=True)</div><div><i>54</i>    return config, args</div><div><i>55</i></div><div><i>56</i></div><div><i>57</i><strong>def save_settings(c, args, real):</strong></div><div><i>58</i>    """把与本次运行有关的参数写到 JSON，便于核验曲线的生成条件。"""</div><div><i>59</i>    meta = dict(arguments=vars(args), config=asdict(c), numpy=np.__version__,</div><div><i>60</i>                python=platform.python_version(), sample_rates=[c.fs, c.rf])</div><div><i>61</i>    filename = "ais_if.json" if real else "compare.json"</div><div><i>62</i>    path = args.out / filename</div><div><i>63</i>    path.write_text(json.dumps(meta, default=str, indent=2), encoding="utf-8")</div><div><i>64</i>    if not real:</div><div><i>65</i>        rows = []</div><div><i>66</i>        for state, levels, bit, target, branch in transitions():</div><div><i>67</i>            rows.append(dict(state=state, levels=levels, input_level=bit,</div><div><i>68</i>                             next_state=target, branch=branch))</div><div><i>69</i>        save_csv(args.out / "trellis.csv", rows)</div></pre></details><details id="file12"><summary>make_report.py</summary><pre class="source"><div><i>1</i>"""从两个入口的 CSV 生成可离线阅读的中文图表。只用标准库。"""</div><div><i>2</i>import csv</div><div><i>3</i>import json</div><div><i>4</i>import math</div><div><i>5</i>import sys</div><div><i>6</i>from pathlib import Path</div><div><i>7</i>from html import escape</div><div><i>8</i></div><div><i>9</i>COLORS = ["#506698", "#c2661d", "#00826f", "#9b4380"]</div><div><i>10</i></div><div><i>11</i></div><div><i>12</i><strong>def read(path):</strong></div><div><i>13</i>    """CSV 中仅 mode 为文字。先把其他列转为数值，避免把 10 dB 排在 8 dB 前。"""</div><div><i>14</i>    with path.open(encoding="utf-8-sig") as f:</div><div><i>15</i>        rows = []</div><div><i>16</i>        for record in csv.DictReader(f):</div><div><i>17</i>            row = {}</div><div><i>18</i>            for name, value in record.items():</div><div><i>19</i>                row[name] = value if name == "mode" else float(value)</div><div><i>20</i>            rows.append(row)</div><div><i>21</i>        return rows</div><div><i>22</i></div><div><i>23</i></div><div><i>24</i><strong>def number(v):</strong></div><div><i>25</i>    """误码率保留四位有效数字，小值自动显示为科学计数法。"""</div><div><i>26</i>    return "0" if v == 0 else f"{v:.4g}"</div><div><i>27</i></div><div><i>28</i></div><div><i>29</i><strong>def pct(v):</strong></div><div><i>30</i>    """把 0 到 1 的概率换成百分数。"""</div><div><i>31</i>    return "0" if v == 0 else f"{100*v:.4g}%"</div><div><i>32</i></div><div><i>33</i></div><div><i>34</i><strong>def table(header, rows):</strong></div><div><i>35</i>    """将列标题与每一行的值组成一个可横向滚动的表格。"""</div><div><i>36</i>    th = "".join(f"&lt;th&gt;{s}&lt;/th&gt;" for s in header)</div><div><i>37</i>    lines = "".join("&lt;tr&gt;"+"".join(f"&lt;td&gt;{s}&lt;/td&gt;" for s in r)+"&lt;/tr&gt;" for r in rows)</div><div><i>38</i>    return f'&lt;div class="scroll"&gt;&lt;table&gt;&lt;thead&gt;&lt;tr&gt;{th}&lt;/tr&gt;&lt;/thead&gt;&lt;tbody&gt;{lines}&lt;/tbody&gt;&lt;/table&gt;&lt;/div&gt;'</div><div><i>39</i></div><div><i>40</i></div><div><i>41</i><strong>def plot(label, series):</strong></div><div><i>42</i>    """series 由若干组（曲线名，点列）组成，单个点依次为 Es/N0 和测量值。"""</div><div><i>43</i><span class="comment">    # 纵轴的零事件单独画在分隔线下，不能在对数坐标里用极小正数代替。</span></div><div><i>44</i>    xx = sorted(set(x for _, points in series for x, _ in points))</div><div><i>45</i>    yy = [y for _, pts in series for _, y in pts if y &gt; 0]</div><div><i>46</i>    lo = math.floor(math.log10(min(yy))) if yy else -3</div><div><i>47</i>    hi = max(lo+1, math.ceil(math.log10(max(yy))) if yy else 0)</div><div><i>48</i>    def xp(x):</div><div><i>49</i><span class="comment">        # 横轴按实际 dB 间隔绘制。仅有一档时避免除以零。</span></div><div><i>50</i>        return 68+(x-xx[0])/max(xx[-1]-xx[0], 1)*434</div><div><i>51</i>    def yp(y):</div><div><i>52</i><span class="comment">        # SVG 的 y 坐标向下增大，概率越大越靠上。零值固定放在虚线下。</span></div><div><i>53</i>        return 22+(hi-math.log10(y))/(hi-lo)*212 if y &gt; 0 else 263</div><div><i>54</i>    buf = [f'&lt;article&gt;&lt;h3&gt;{label}&lt;/h3&gt;&lt;svg viewBox="0 0 540 320" role="img" aria-label="{label}"&gt;']</div><div><i>55</i>    for power in range(lo, hi+1):</div><div><i>56</i>        y = yp(10**power)</div><div><i>57</i>        buf.append(f'&lt;path d="M58 {y}H514" stroke="#dce3e5"/&gt;&lt;text x="49" y="{y+4}" text-anchor="end"&gt;1e{power}&lt;/text&gt;')</div><div><i>58</i>    buf.append('&lt;path d="M58 248H514" stroke="#BBC5CB" stroke-dasharray="4 4"/&gt;&lt;text x="49" y="267" text-anchor="end"&gt;0 次&lt;/text&gt;')</div><div><i>59</i>    for x in xx:</div><div><i>60</i>        buf.append(f'&lt;text x="{xp(x)}" y="288" text-anchor="middle"&gt;{x:g}&lt;/text&gt;')</div><div><i>61</i>    buf.append('&lt;text x="276" y="312" text-anchor="middle"&gt;Es/N₀ (dB)&lt;/text&gt;')</div><div><i>62</i>    legend = []</div><div><i>63</i>    for i, (name, pairs) in enumerate(series):</div><div><i>64</i><span class="comment">        # 颜色与输入顺序对应。第四条曲线用虚线，便于区分重叠结果。</span></div><div><i>65</i>        col = COLORS[i]</div><div><i>66</i>        name = escape(name)</div><div><i>67</i>        legend.append(f'&lt;span style="color:{col}"&gt;● {name}&lt;/span&gt;')</div><div><i>68</i>        line = ""</div><div><i>69</i>        last = False</div><div><i>70</i>        for x, y in pairs:</div><div><i>71</i>            if y &gt; 0:</div><div><i>72</i>                line += ("L" if last else "M")+f"{xp(x):.2f},{yp(y):.2f} "</div><div><i>73</i>            last = y &gt; 0</div><div><i>74</i>        if line:</div><div><i>75</i>            dash = ' stroke-dasharray="5 4"' if i == 3 else ""</div><div><i>76</i>            buf.append(f'&lt;path d="{line}" stroke="{col}" fill="none" stroke-width="2.1"{dash}/&gt;')</div><div><i>77</i>        for x, y in pairs:</div><div><i>78</i>            dx = (i-1.5)*5 if y == 0 else 0</div><div><i>79</i>            buf.append(f'&lt;circle cx="{xp(x)+dx}" cy="{yp(y)}" r="3" stroke="{col}" stroke-width="1.5" fill="white"&gt;&lt;title&gt;{name} · {x:g} dB · {y:.5g}&lt;/title&gt;&lt;/circle&gt;')</div><div><i>80</i>    return "".join(buf)+'&lt;/svg&gt;&lt;div class="key"&gt;'+"".join(legend)+'&lt;/div&gt;&lt;/article&gt;'</div><div><i>81</i></div><div><i>82</i></div><div><i>83</i>STYLE = """</div><div><i>84</i>*{box-sizing:border-box}body{background:#eef3f4;color:#173047;font:15px/1.68 "Microsoft YaHei","PingFang SC",sans-serif;margin:0}</div><div><i>85</i>main{max-width:1190px;margin:auto;padding:32px 30px 60px}header{padding:32px 34px;background:#112f43;color:white;border-radius:13px}</div><div><i>86</i>header p{color:#d5e8f0;margin:8px 0 0}strong{color:#007464}header b{color:#83e0cc;letter-spacing:2px;font:600 13px monospace}</div><div><i>87</i>h1{font-size:clamp(23px,3vw,34px);margin:10px 0}h2{margin:32px 0 10px;font-size:22px}h3{margin:0 0 12px;font-size:16px}</div><div><i>88</i>.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}article,.scroll{background:white;border:1px solid #dee6e9;border-radius:10px;padding:18px;min-width:0}</div><div><i>89</i>svg{width:100%;display:block;fill:#486074;font:13px Arial,sans-serif}.key{display:flex;justify-content:center;gap:16px;flex-wrap:wrap;font-size:13px;font-weight:bold}</div><div><i>90</i>.scroll{overflow:auto;padding:0}table{border-collapse:collapse;text-align:right;width:100%;font-variant-numeric:tabular-nums;font-size:14px;white-space:nowrap}</div><div><i>91</i>th,td{padding:10px 13px;border-bottom:1px solid #e6edef}th{background:#dfebed;color:#2b4658}tr:hover{background:#f1faf8}</div><div><i>92</i>td:first-child,th:first-child{text-align:left}small{color:#52697a;font-size:13px}p{margin:10px 0 15px}</div><div><i>93</i>@media(max-width:800px){main{padding:15px}.grid{grid-template-columns:1fr}article{padding:12px}}</div><div><i>94</i>@media print{body{background:white}main{padding:0}article,tr,.scroll{break-inside:avoid}h2{break-after:avoid}th,td{padding:5px;font-size:11px}.scroll{overflow:visible}}</div><div><i>95</i>"""</div><div><i>96</i></div><div><i>97</i></div><div><i>98</i><strong>def main(folder):</strong></div><div><i>99</i>    """从两个入口各自的输出目录（应为同一路径）读取参数、误码率和同步结果。"""</div><div><i>100</i>    real, comp, sync = [read(folder/(n+".csv")) for n in ("ais_if", "compare", "sync")]</div><div><i>101</i>    a, b = [json.loads((folder/(n+".json")).read_text(encoding="utf-8")) for n in ("ais_if", "compare")]</div><div><i>102</i>    c = a["config"]</div><div><i>103</i>    modes = ["1T", "2T", "joint"]</div><div><i>104</i>    bymode = {m:[r for r in comp if r["mode"]==m] for m in modes}</div><div><i>105</i>    def curve(rows, field):</div><div><i>106</i>        return sorted((r["esn0_db"], r[field]) for r in rows)</div><div><i>107</i>    def rates(field):</div><div><i>108</i>        return [(n, curve(bymode[m], field)) for n, m in zip(["1T","2T","联合"], modes)]+[</div><div><i>109</i>            ("实中频 "+real[0]["mode"], curve(real, field))]</div><div><i>110</i>    head = f"""&lt;!doctype html&gt;&lt;html lang="zh-CN"&gt;&lt;meta charset="utf-8"&gt;&lt;meta name="viewport" content="width=device-width,initial-scale=1"&gt;</div><div><i>111</i>    &lt;title&gt;AIS 单时隙收发仿真&lt;/title&gt;&lt;style&gt;{STYLE}&lt;/style&gt;&lt;main&gt;</div><div><i>112</i>    &lt;header&gt;&lt;b&gt;AIS &amp;nbsp; / &amp;nbsp; GMSK &amp;nbsp; · &amp;nbsp; SIMULATION&lt;/b&gt;</div><div><i>113</i>    &lt;h1&gt;单时隙收发与差分 Viterbi 解调&lt;/h1&gt;</div><div><i>114</i>    &lt;p&gt;{c["rate"]} Bd　·　BT = {c["bt"]}　·　{c["sps"]} 点/符号　·　{c["ratio"]} 倍 CIC　·　实中频 {c["if_hz"]/1e6:g} MHz&lt;/p&gt;</div><div><i>115</i>    &lt;p&gt;每档实中频 {real[0]["frames"]:,.0f} 帧，配对实验 {comp[0]["frames"]:,.0f} 帧。种子分别为 {a["arguments"]["seed"]} 和 {b["arguments"]["seed"]}。&lt;/p&gt;&lt;/header&gt;"""</div><div><i>116</i>    out = [head, "&lt;h2&gt;01　解调结果&lt;/h2&gt;"]</div><div><i>117</i>    if c != b["config"]:</div><div><i>118</i>        out.append("&lt;p&gt;注意，两组配置有差异，请核对 JSON 文件。&lt;/p&gt;")</div><div><i>119</i>    out.append("&lt;p&gt;三种度量共用每一帧的噪声、时延、多普勒和同步结果。实中频链路独立运行。悬停在点上可查看数值。零事件单列在虚线下方，横向略微错开。&lt;/p&gt;")</div><div><i>120</i>    out += ['&lt;div class="grid"&gt;', plot("原始数据位误码率 · BER", rates("ber168")),</div><div><i>121</i>            plot("误包率 · PER", rates("per")), "&lt;/div&gt;"]</div><div><i>122</i>    out.append("&lt;h2&gt;02　实中频链路&lt;/h2&gt;")</div><div><i>123</i>    out.append(table(["Es/N₀ (dB)", "错误比特数", "BER₁₆₈", "BER₂₅₆", "错包 / 总包", "PER", "PER 的 95% 区间", "定时 μs", "频偏 Hz"],</div><div><i>124</i>        [[f'{r["esn0_db"]:g}', int(r["bit_errors"]), number(r["ber168"]), number(r["ber256"]),</div><div><i>125</i>          f'{r["packet_errors"]:.0f} / {r["frames"]:.0f}', pct(r["per"]),</div><div><i>126</i>          f'{pct(r["per_lo95"])} – {pct(r["per_hi95"])}', f'{r["timing_rmse_us"]:.2f}', f'{r["cfo_rmse_hz"]:.2f}'] for r in real]))</div><div><i>127</i>    out.append("&lt;p&gt;&lt;small&gt;BER₁₆₈ 按发送端原始数据位位置计分，失败包也计入。BER₂₅₆ 含标志和缓冲区。定时及频偏列为均方根误差。零错包的置信区间仍有正上限。&lt;/small&gt;&lt;/p&gt;")</div><div><i>128</i>    out.append("&lt;h2&gt;03　等效链路配对实验&lt;/h2&gt;")</div><div><i>129</i>    rows = []</div><div><i>130</i>    for x, y, z in zip(*(bymode[m] for m in modes)):</div><div><i>131</i>        rows.append([f'{x["esn0_db"]:g}', number(x["ber168"]), number(y["ber168"]),</div><div><i>132</i>                     "&lt;strong&gt;"+number(z["ber168"])+"&lt;/strong&gt;", pct(x["per"]), pct(y["per"]),</div><div><i>133</i>                     "&lt;strong&gt;"+pct(z["per"])+"&lt;/strong&gt;", int(z["packet_errors"])])</div><div><i>134</i>    out.append(table(["Es/N₀ (dB)", "1T BER", "2T BER", "联合 BER", "1T PER", "2T PER", "联合 PER", "联合错包数"], rows))</div><div><i>135</i>    out.append("&lt;h2&gt;04　帧捕获、定时与频偏&lt;/h2&gt;")</div><div><i>136</i>    out.append("&lt;p&gt;捕获误差达到半个符号即记为失锁。定时图按各自锁定样本统计，频偏图包含所有帧。单延迟和两种精估计共享相同的初次定时结果。&lt;/p&gt;")</div><div><i>137</i>    ts = [("差分检测","diff"), ("半符号粗搜","half"), ("整数采样","integer"), ("分数定时","fine")]</div><div><i>138</i>    fs = [("差分峰","diff"), ("单延迟","lag"), ("加权 M&amp;M","mm"), ("局部谱峰","ml")]</div><div><i>139</i>    out += ['&lt;div class="grid"&gt;', plot("锁定后定时 RMSE · μs", [(n,curve(sync,k+"_locked_us")) for n,k in ts]),</div><div><i>140</i>            plot("频偏 RMSE · Hz", [(n,curve(sync,k+"_hz")) for n,k in fs]), "&lt;/div&gt;&lt;br&gt;"]</div><div><i>141</i>    out.append(table(["Es/N₀ (dB)", "差分失锁", "精搜失锁", "整数 μs", "分数 μs", "差分峰 Hz", "单延迟 Hz", "M&amp;M Hz", "谱峰 Hz"],</div><div><i>142</i>        [[f'{r["esn0_db"]:g}', int(r["diff_miss"]), int(r["fine_miss"])]+[f"{r[k]:.3f}" for k in</div><div><i>143</i>        ("integer_locked_us","fine_locked_us","diff_hz","lag_hz","mm_hz","ml_hz")] for r in sync]))</div><div><i>144</i>    out.append("&lt;p&gt;&lt;small&gt;本报告使用每帧恒定的时延、频移、初相和带限高斯噪声。单帧已知存在，未测试空窗口虚警。采用 Wilson 双侧 95% 误包率区间。详细参数、算法和统计口径见项目 README。&lt;/small&gt;&lt;/p&gt;&lt;/main&gt;&lt;/html&gt;")</div><div><i>145</i>    html = "\n".join(out)</div><div><i>146</i>    (folder/"report.html").write_text(html, encoding="utf-8")</div><div><i>147</i>    overview(folder, html)</div><div><i>148</i></div><div><i>149</i></div><div><i>150</i><strong>def overview(folder, html):</strong></div><div><i>151</i>    """另外导出同一组矢量图，便于插入文档。"""</div><div><i>152</i>    import re</div><div><i>153</i>    parts = ['&lt;svg xmlns="http://www.w3.org/2000/svg" width="1160" height="910" '</div><div><i>154</i>             'viewBox="0 0 1160 910" font-family="Microsoft YaHei, sans-serif" fill="#183448"&gt;',</div><div><i>155</i>             '&lt;rect width="1160" height="910" fill="#f0f5f6"/&gt;',</div><div><i>156</i>             '&lt;text x="28" y="40" font-size="24" font-weight="bold"&gt;AIS　单时隙收发与同步性能&lt;/text&gt;',</div><div><i>157</i>             '&lt;text x="1132" y="38" font-size="15" text-anchor="end"&gt;对数纵轴　·　虚线下为零事件&lt;/text&gt;']</div><div><i>158</i>    for i, art in enumerate(re.findall(r'&lt;article&gt;(.*?)&lt;/article&gt;', html)):</div><div><i>159</i>        title = re.search(r'&lt;h3&gt;(.*?)&lt;/h3&gt;', art)[1]</div><div><i>160</i>        chart = re.search(r'&lt;svg [^&gt;]+&gt;(.*?)&lt;/svg&gt;', art)[1]</div><div><i>161</i>        legend = re.findall(r'&lt;span style="color:(.*?)"&gt;● (.*?)&lt;/span&gt;', art)</div><div><i>162</i>        parts.append(f'&lt;g transform="translate({22+i%2*566},{62+i//2*420})"&gt;'</div><div><i>163</i>                     '&lt;rect width="550" height="404" rx="10" fill="white"/&gt;'</div><div><i>164</i>                     f'&lt;text x="20" y="30" font-size="18" font-weight="bold"&gt;{title}&lt;/text&gt;'</div><div><i>165</i>                     f'&lt;g transform="translate(4,40)" font-size="13" fill="#486074"&gt;{chart}&lt;/g&gt;')</div><div><i>166</i>        for j, (color, name) in enumerate(legend):</div><div><i>167</i>            parts.append(f'&lt;text x="{34+122*j}" y="384" fill="{color}" font-size="15"&gt;● {name}&lt;/text&gt;')</div><div><i>168</i>        parts.append('&lt;/g&gt;')</div><div><i>169</i>    (folder/"overview.svg").write_text("".join(parts)+'&lt;/svg&gt;', encoding="utf-8")</div><div><i>170</i></div><div><i>171</i></div><div><i>172</i>if __name__ == "__main__":</div><div><i>173</i>    main(Path(sys.argv[1] if len(sys.argv)&gt;1 else "results"))</div></pre></details><details id="file13"><summary>make_trellis_demo.py</summary><pre class="source"><div><i>1</i>"""把一帧分支分数变成可离线打开的回溯演示。用法 python make_trellis_demo.py runs</div><div><i>2</i></div><div><i>3</i>Python 计算并核对幸存路径，浏览器只查表。下标 k 是新进入的电平，</div><div><i>4</i>分数表中实际应读第 k−4 行。页面不需要服务器或网络。</div><div><i>5</i>"""</div><div><i>6</i>import json</div><div><i>7</i>import sys</div><div><i>8</i>from pathlib import Path</div><div><i>9</i>import numpy as np</div><div><i>10</i>from ais.teaching import walk_trellis</div><div><i>11</i>from ais.viterbi import MEMORY, STATES</div><div><i>12</i></div><div><i>13</i></div><div><i>14</i><strong>def prepare(path):</strong></div><div><i>15</i>    """从演示 NPZ 还原初态，把分数表和累计分数表一同导出。"""</div><div><i>16</i>    with np.load(path, allow_pickle=False) as data:</div><div><i>17</i>        scores = data["scores"]</div><div><i>18</i>        decided = data["decided"]</div><div><i>19</i><span class="comment">        # 前 4 位是接收机已知的上升段电平。这里从已判决结果中取出。</span></div><div><i>20</i>        start = int(decided[:MEMORY] @ np.array([8, 4, 2, 1]))</div><div><i>21</i>        output, history, path_states = walk_trellis(scores, start)</div><div><i>22</i>        np.testing.assert_array_equal(output, decided)</div><div><i>23</i>        mode = str(data["mode"]) if "mode" in data else "joint"</div><div><i>24</i></div><div><i>25</i><span class="comment">    # 初始几步有些状态尚不可达。JSON 不允许负无穷，用 null 表示。</span></div><div><i>26</i>    rows = []</div><div><i>27</i>    for row in history:</div><div><i>28</i>        rows.append([float(x) if np.isfinite(x) else None for x in row])</div><div><i>29</i>    return dict(scores=scores.tolist(), history=rows, path=path_states.tolist(),</div><div><i>30</i>                mode=mode, memory=MEMORY, states=STATES)</div><div><i>31</i></div><div><i>32</i></div><div><i>33</i><strong>def main(folder):</strong></div><div><i>34</i>    """把页面样式和演示数据合并为一个自包含文件，移动该文件也能打开。"""</div><div><i>35</i>    dataset = prepare(folder / "demo_ais.npz")</div><div><i>36</i>    template = (Path(__file__).parent / "ais" / "trellis_template.html").read_text(encoding="utf-8")</div><div><i>37</i>    encoded = json.dumps(dataset, allow_nan=False, separators=(",", ":"))</div><div><i>38</i><span class="comment">    # 防止带有特殊字符的文字意外终止页面内的数据标签。</span></div><div><i>39</i>    encoded = encoded.replace("&lt;", "\\u003c")</div><div><i>40</i>    page = template.replace("__TRELLIS_DATA__", encoded)</div><div><i>41</i>    (folder / "trellis_demo.html").write_text(page, encoding="utf-8")</div><div><i>42</i></div><div><i>43</i></div><div><i>44</i>if __name__ == "__main__":</div><div><i>45</i>    main(Path(sys.argv[1] if len(sys.argv) &gt; 1 else "results"))</div></pre></details><details id="file14"><summary>tests/test_ais.py</summary><pre class="source"><div><i>1</i>"""python -m unittest discover -s tests -v"""</div><div><i>2</i>from itertools import product</div><div><i>3</i>import unittest</div><div><i>4</i>import numpy as np</div><div><i>5</i></div><div><i>6</i>from ais.config import Channel, Config</div><div><i>7</i>from ais.frame import (FLAG, build_frame, crc16, destuff, fcs_bits, generate_payload,</div><div><i>8</i>                       nrzi_decode, nrzi_encode, parse_frame, stuff)</div><div><i>9</i>from ais.wave import cic_decimate, cic_fir, cic_interpolate, gaussian, gmsk</div><div><i>10</i>from ais.sync import estimate_mm, estimate_ml, interpolate, synchronize</div><div><i>11</i>from ais.viterbi import branch_metrics, demodulate, traceback, transitions</div><div><i>12</i>from ais.channel import band_noise, equivalent_frontend, propagate</div><div><i>13</i>from ais.link import transmit, frontend, receive, receive_baseband</div><div><i>14</i>from ais.experiment import payload_positions, chunk</div><div><i>15</i></div><div><i>16</i></div><div><i>17</i><strong>class Protocol(unittest.TestCase):</strong></div><div><i>18</i>    def test_crc_vector_and_residue(self):</div><div><i>19</i>        """已知串可以排除发送接收同时写错、却在自测中碰巧通过的情形。"""</div><div><i>20</i>        x = np.unpackbits(np.frombuffer(b"123456789", np.uint8), bitorder="little")</div><div><i>21</i>        self.assertEqual(crc16(x), 0x906e)</div><div><i>22</i>        self.assertEqual(crc16(np.r_[x, fcs_bits(x)]) ^ 0xffff, 0xf0b8)</div><div><i>23</i></div><div><i>24</i>    def test_stuff_edges(self):</div><div><i>25</i>        """重点测连续十个 1、末尾缺填充零及超出时隙预算。"""</div><div><i>26</i>        a = np.ones(10, np.uint8)</div><div><i>27</i>        np.testing.assert_equal(stuff(a), [1]*5+[0]+[1]*5+[0])</div><div><i>28</i>        np.testing.assert_equal(destuff(stuff(a)), a)</div><div><i>29</i>        for n in (5, 6):</div><div><i>30</i>            with self.assertRaises(ValueError):</div><div><i>31</i>                destuff(a[:n])</div><div><i>32</i>        with self.assertRaises(ValueError):</div><div><i>33</i>            build_frame(np.ones(168), Config())</div><div><i>34</i></div><div><i>35</i>    def test_random_packets(self):</div><div><i>36</i>        """独立核对头、尾、载荷和所有五种合法填充长度。"""</div><div><i>37</i>        rng = np.random.default_rng(12)</div><div><i>38</i>        seen = set()</div><div><i>39</i>        for i in range(200):</div><div><i>40</i>            p = generate_payload(rng)</div><div><i>41</i>            c = Config(first=i % 2)</div><div><i>42</i>            x = build_frame(p, c)</div><div><i>43</i>            self.assertEqual(len(x), 256)</div><div><i>44</i>            np.testing.assert_equal(x[:8], 0)</div><div><i>45</i>            np.testing.assert_equal(x[8:32], np.tile([c.first, 1-c.first], 12))</div><div><i>46</i>            np.testing.assert_equal(x[32:40], FLAG)</div><div><i>47</i>            np.testing.assert_equal(x[payload_positions(x)], p)</div><div><i>48</i>            k = len(stuff(np.r_[p, fcs_bits(p)]))-184</div><div><i>49</i>            seen.add(k)</div><div><i>50</i>            np.testing.assert_equal(x[224+k:232+k], FLAG)</div><div><i>51</i>            np.testing.assert_equal(x[232+k:], 1)</div><div><i>52</i>            result = parse_frame(x)</div><div><i>53</i>            self.assertTrue(result.ok)</div><div><i>54</i>            np.testing.assert_equal(result.payload, p)</div><div><i>55</i>        self.assertEqual(seen, set(range(5)))</div><div><i>56</i></div><div><i>57</i>    def test_failure_reasons(self):</div><div><i>58</i>        """每次只翻转一处，确认接收端给出对应的失败原因。"""</div><div><i>59</i>        x = build_frame(np.zeros(168), Config())</div><div><i>60</i>        for index, reason in [(34, "start"), (228, "end"), (53, "crc")]:</div><div><i>61</i>            y = x.copy()</div><div><i>62</i>            y[index] ^= 1</div><div><i>63</i>            self.assertEqual(parse_frame(y).reason, reason)</div><div><i>64</i>        self.assertEqual(parse_frame(x[:-1]).reason, "length")</div><div><i>65</i>        y = x.copy()</div><div><i>66</i>        y[40:48] = 1</div><div><i>67</i>        self.assertEqual(parse_frame(y).reason, "stuff")</div><div><i>68</i></div><div><i>69</i>    def test_nrzi(self):</div><div><i>70</i>        """分别从初态 0、1 开始，先看参考电平，再检查逆变换。"""</div><div><i>71</i>        x = [0, 1, 1, 0, 0, 1]</div><div><i>72</i>        for i in (0, 1):</div><div><i>73</i>            levels = nrzi_encode(x, i)</div><div><i>74</i>            np.testing.assert_equal(levels, np.array([1, 1, 1, 0, 1, 1]) ^ i)</div><div><i>75</i>            np.testing.assert_equal(nrzi_decode(levels, i), x)</div><div><i>76</i></div><div><i>77</i></div><div><i>78</i><strong>class DSP(unittest.TestCase):</strong></div><div><i>79</i>    def test_gaussian_and_msk(self):</div><div><i>80</i>        """检查直流增益、对称性、3 dB 频率及稳态每符号相移 π/2。"""</div><div><i>81</i>        c = Config()</div><div><i>82</i>        h = gaussian(c.bt, c.sps, c.span)</div><div><i>83</i>        self.assertAlmostEqual(h.sum(), 1)</div><div><i>84</i>        np.testing.assert_allclose(h, h[::-1])</div><div><i>85</i>        gain = abs(h @ np.exp(-2j*np.pi*c.bt*np.arange(len(h))/c.sps))</div><div><i>86</i>        self.assertAlmostEqual(gain, 2**-.5, places=5)</div><div><i>87</i>        x = gmsk(np.ones(40), c)</div><div><i>88</i>        np.testing.assert_allclose(abs(x), 1.)</div><div><i>89</i>        np.testing.assert_allclose(x[8:]*x[:-8].conj(), 1j, atol=1e-12)</div><div><i>90</i></div><div><i>91</i>    def test_cic_direct_fir(self):</div><div><i>92</i>        """显式插零和完整卷积是易理解的基准，用来核对多相实现。"""</div><div><i>93</i>        rng = np.random.default_rng(42)</div><div><i>94</i>        x = rng.normal(size=51)+1j*rng.normal(size=51)</div><div><i>95</i>        for r, n in ((12, 2), (15, 4), (448, 3)):</div><div><i>96</i>            c = Config(ratio=r, stages=n, if_hz=250000.)</div><div><i>97</i>            h = cic_fir(r, n)</div><div><i>98</i>            self.assertAlmostEqual(h.sum(), 1)</div><div><i>99</i>            z = np.zeros((len(x)-1)*r+1, complex)</div><div><i>100</i>            z[::r] = r*x</div><div><i>101</i>            y = cic_interpolate(x, c)</div><div><i>102</i>            np.testing.assert_allclose(y, np.convolve(z, h), atol=1e-12)</div><div><i>103</i>            np.testing.assert_allclose(cic_decimate(y, c),</div><div><i>104</i>                                       np.convolve(y, h, "valid")[::r], atol=1e-12)</div><div><i>105</i></div><div><i>106</i>    def test_band_noise_and_esn0(self):</div><div><i>107</i>        """分别检查带外能量和带内功率，有限样本下允许功率随机波动。"""</div><div><i>108</i>        c = Config()</div><div><i>109</i>        x = band_noise(c, 6., np.random.default_rng(34))</div><div><i>110</i>        f = np.fft.rfftfreq(len(x), 1/c.rf)</div><div><i>111</i>        a = np.fft.rfft(x)</div><div><i>112</i>        self.assertLess(abs(a[abs(f-c.if_hz)&gt;12500]).max()/abs(a).max(), 1e-10)</div><div><i>113</i>        theoretical = .5*c.bandwidth/(c.rate*10**.6)</div><div><i>114</i>        self.assertLess(abs(np.mean(x*x)/theoretical-1), .10)</div><div><i>115</i></div><div><i>116</i>    def test_estimators_and_interpolator(self):</div><div><i>117</i>        """先用无噪声纯音验证估频，再用三次多项式验证插值。"""</div><div><i>118</i>        t = np.arange(312)</div><div><i>119</i>        for f in (-4500, 0, 4500):</div><div><i>120</i>            z = np.exp(2j*np.pi*f*t/76800)</div><div><i>121</i>            self.assertAlmostEqual(estimate_mm(z, 76800), f, places=6)</div><div><i>122</i>        self.assertLess(abs(estimate_ml(np.exp(2j*np.pi*31*t/76800), 76800)-31), .2)</div><div><i>123</i>        a = np.array([4.5, 8.2, 300.33])</div><div><i>124</i>        np.testing.assert_allclose(interpolate(t**3, a), a**3)</div><div><i>125</i></div><div><i>126</i>    def test_transition_table(self):</div><div><i>127</i>        """逐状态查两条前驱，并把已知序列按四位滑窗转换成状态号。"""</div><div><i>128</i>        edges = list(transitions())</div><div><i>129</i>        self.assertEqual(len(edges), 32)</div><div><i>130</i>        for s in range(16):</div><div><i>131</i>            incoming = [e[0] for e in edges if e[3] == s]</div><div><i>132</i>            self.assertEqual(incoming, [s//2, s//2+8])</div><div><i>133</i>        path = "011000101110"</div><div><i>134</i>        states = [int(path[i:i+4], 2) for i in range(len(path)-3)]</div><div><i>135</i>        self.assertEqual(states, [6, 12, 8, 1, 2, 5, 11, 7, 14])</div><div><i>136</i></div><div><i>137</i>    def test_traceback_against_exhaustive(self):</div><div><i>138</i>        """短网格只有 2 的 8 次方条路径，可逐条枚举核对最大分数。"""</div><div><i>139</i>        scores = np.random.default_rng(9).normal(size=(8, 32))</div><div><i>140</i>        def path_value(path):</div><div><i>141</i>            s, total = 10, 0.</div><div><i>142</i>            for i, b in enumerate(path):</div><div><i>143</i>                total += scores[i, 2*s+b]</div><div><i>144</i>                s = (2*s+b) &amp; 15</div><div><i>145</i>            return total</div><div><i>146</i>        best = max(product([0, 1], repeat=8), key=path_value)</div><div><i>147</i>        np.testing.assert_equal(traceback(scores, 10), (1, 0, 1, 0)+best)</div><div><i>148</i></div><div><i>149</i>    def test_phase_and_residual_frequency(self):</div><div><i>150</i>        """恒定相位不应改变差分打分，并用非零残差核对判决。"""</div><div><i>151</i>        c = Config()</div><div><i>152</i>        rng = np.random.default_rng(15)</div><div><i>153</i>        tx = transmit(generate_payload(rng), c, base_only=True)</div><div><i>154</i>        for mode in ("1T", "2T", "joint"):</div><div><i>155</i>            a = branch_metrics(tx.base, c, mode)</div><div><i>156</i>            b = branch_metrics(tx.base*np.exp(2.4j), c, mode)</div><div><i>157</i>            np.testing.assert_allclose(a, b, atol=1e-12)</div><div><i>158</i>            for f in (-150., 150.):</div><div><i>159</i>                z = tx.base*np.exp(1j*(2.4+2*np.pi*f*np.arange(len(tx.base))/c.fs))</div><div><i>160</i>                np.testing.assert_equal(demodulate(z, c, mode), tx.levels)</div><div><i>161</i></div><div><i>162</i></div><div><i>163</i><strong>class EndToEnd(unittest.TestCase):</strong></div><div><i>164</i>    def test_real_if_four_corners(self):</div><div><i>165</i>        """组合两端时延与正负最大频移，同时覆盖两种初态和训练首位。"""</div><div><i>166</i>        rng = np.random.default_rng(55)</div><div><i>167</i>        for initial, first in product((0, 1), repeat=2):</div><div><i>168</i>            c = Config(initial=initial, first=first, if_hz=7975013.)</div><div><i>169</i>            p = generate_payload(rng)</div><div><i>170</i>            tx = transmit(p, c)</div><div><i>171</i>            self.assertTrue(np.isrealobj(tx.real_if))</div><div><i>172</i>            ch = Channel(np.inf, c.delay_min if initial else c.delay_max,</div><div><i>173</i>                         c.max_cfo if first else -c.max_cfo, rng.uniform(-np.pi, np.pi))</div><div><i>174</i>            x = propagate(tx, ch, rng)</div><div><i>175</i>            rx = receive(x, c)</div><div><i>176</i>            np.testing.assert_equal(rx.frame, tx.frame)</div><div><i>177</i>            self.assertTrue(rx.check.ok)</div><div><i>178</i>            self.assertLess(abs(rx.sync.cfo-ch.cfo), 4)</div><div><i>179</i>            self.assertLess(abs(rx.delay_s-ch.delay)*c.fs, .15)</div><div><i>180</i>            y = frontend(x, c)</div><div><i>181</i>            for mode in ("1T", "2T"):</div><div><i>182</i>                r = receive_baseband(y, c, mode, "ml")</div><div><i>183</i>                np.testing.assert_equal(r.frame, tx.frame)</div><div><i>184</i>            self.assertLess(abs(synchronize(y, c, "diff").cfo-ch.cfo), 30)</div><div><i>185</i></div><div><i>186</i>    def test_real_fast_same_noise(self):</div><div><i>187</i>        """给两条链路相同的噪声频点，比较全部 IQ 和解调结果。"""</div><div><i>188</i>        rng = np.random.default_rng(28)</div><div><i>189</i>        for c in [Config(), Config(if_hz=7_975_013., first=1, initial=1)]:</div><div><i>190</i>            tx = transmit(generate_payload(rng), c)</div><div><i>191</i>            ch = Channel.random(4.5, rng, c)</div><div><i>192</i>            a = frontend(propagate(tx, ch, np.random.default_rng(17)), c)</div><div><i>193</i>            b = equivalent_frontend(tx.base, c, ch, np.random.default_rng(17))</div><div><i>194</i>            self.assertLess(abs(a-b).max(), 1e-7)</div><div><i>195</i>            np.testing.assert_equal(receive_baseband(a, c).frame, receive_baseband(b, c).frame)</div><div><i>196</i></div><div><i>197</i>    def test_seed_reproduction(self):</div><div><i>198</i>        """重复完全相同的帧号范围，计数及同步统计必须可复现。"""</div><div><i>199</i>        args = (Config(), 6., 11, 0, 5, False, ["joint"])</div><div><i>200</i>        a, b = chunk(args), chunk(args)</div><div><i>201</i>        self.assertEqual(a, b)</div><div><i>202</i>        self.assertEqual(a[0]["joint"]["frames"], 5)</div><div><i>203</i></div><div><i>204</i></div><div><i>205</i>if __name__ == "__main__":</div><div><i>206</i>    unittest.main()</div></pre></details><details id="file15"><summary>tests/test_teaching.py</summary><pre class="source"><div><i>1</i>"""教学版一致性测试。避免演示中的分步实现与正式入口悄悄偏离。"""</div><div><i>2</i>import io</div><div><i>3</i>from contextlib import redirect_stdout</div><div><i>4</i>from pathlib import Path</div><div><i>5</i>from types import SimpleNamespace</div><div><i>6</i>from tempfile import TemporaryDirectory</div><div><i>7</i>import unittest</div><div><i>8</i>import numpy as np</div><div><i>9</i></div><div><i>10</i>import main_ais</div><div><i>11</i>import main_experiment</div><div><i>12</i>from ais import Config</div><div><i>13</i>from ais.frame import generate_payload</div><div><i>14</i>from ais.channel import propagate, equivalent_frontend</div><div><i>15</i>from ais.link import transmit, receive</div><div><i>16</i>from ais.sync import synchronize, compensate</div><div><i>17</i>from ais.teaching import walk_trellis, score_one_branch, example_channel</div><div><i>18</i>from ais.viterbi import branch_metrics, rx_filter, initial_state, traceback</div><div><i>19</i></div><div><i>20</i></div><div><i>21</i><strong>class TeachingTests(unittest.TestCase):</strong></div><div><i>22</i>    def test_demo_matches_public_chain(self):</div><div><i>23</i>        """以相同种子运行演示与正式收发接口，逐步核对位流、波形和判决。"""</div><div><i>24</i>        config = Config()</div><div><i>25</i>        with TemporaryDirectory() as folder:</div><div><i>26</i>            args = SimpleNamespace(seed=42, snr=[8.0], mode="joint", out=Path(folder))</div><div><i>27</i>            with redirect_stdout(io.StringIO()):</div><div><i>28</i>                main_ais.demo(config, args)</div><div><i>29</i>                main_experiment.demo(config, args)</div><div><i>30</i>            log = (args.out / "demo_viterbi.txt").read_text(encoding="utf-8")</div><div><i>31</i>            self.assertIn("k=43", log)</div><div><i>32</i>            rng = np.random.default_rng(args.seed)</div><div><i>33</i>            payload = generate_payload(rng)</div><div><i>34</i>            tx = transmit(payload, config)</div><div><i>35</i>            channel = example_channel(args.snr[0], config)</div><div><i>36</i>            samples = propagate(tx, channel, rng)</div><div><i>37</i>            rx = receive(samples, config)</div><div><i>38</i>            with np.load(args.out / "demo_ais.npz") as data:</div><div><i>39</i>                np.testing.assert_array_equal(data["frame"], tx.frame)</div><div><i>40</i>                np.testing.assert_allclose(data["base"], tx.base)</div><div><i>41</i>                np.testing.assert_array_equal(data["received"], rx.frame)</div><div><i>42</i>                self.assertEqual(data["scores"].shape, (252, 32))</div><div><i>43</i></div><div><i>44</i>    def test_walk_matches_fast_trellis(self):</div><div><i>45</i>        """比较两种回溯算法。全零分数表还可以验证平局时是否选择相同前驱。"""</div><div><i>46</i>        rng = np.random.default_rng(12)</div><div><i>47</i>        for scores in [rng.normal(size=(252, 32)), np.zeros((20, 32))]:</div><div><i>48</i>            for start in range(16):</div><div><i>49</i>                levels, history, path = walk_trellis(scores, start)</div><div><i>50</i>                self.assertEqual(path[0], start)</div><div><i>51</i>                self.assertEqual(history[0, start], 0)</div><div><i>52</i>                np.testing.assert_array_equal(levels, traceback(scores, start))</div><div><i>53</i></div><div><i>54</i>    def test_manual_branch_scores(self):</div><div><i>55</i>        """使用另一组参数，逐条核对 32 个分支的 1T、2T 及联合分数。"""</div><div><i>56</i>        config = Config(sps=6, initial=1, first=1)</div><div><i>57</i>        rng = np.random.default_rng(12)</div><div><i>58</i>        payload = generate_payload(rng)</div><div><i>59</i>        tx = transmit(payload, config, base_only=True)</div><div><i>60</i>        channel = example_channel(9, config)</div><div><i>61</i>        y = equivalent_frontend(tx.base, config, channel, rng)</div><div><i>62</i>        iq = compensate(y, config, synchronize(y, config))</div><div><i>63</i>        symbols = rx_filter(iq, config).reshape(-1, config.sps)</div><div><i>64</i>        one = branch_metrics(iq, config, "1T")</div><div><i>65</i>        two = branch_metrics(iq, config, "2T")</div><div><i>66</i>        joint = branch_metrics(iq, config, "joint")</div><div><i>67</i>        self.assertEqual(initial_state(config), 5)</div><div><i>68</i>        np.testing.assert_allclose(one + two, joint, atol=1e-11)</div><div><i>69</i>        for k in (5, 43, 100, 254):</div><div><i>70</i>            for branch in range(32):</div><div><i>71</i>                a, b, d = score_one_branch(symbols, config, k, branch)</div><div><i>72</i>                self.assertAlmostEqual((a + b) / 2, one[k - 4, branch])</div><div><i>73</i>                self.assertAlmostEqual(d, two[k - 4, branch])</div><div><i>74</i></div><div><i>75</i></div><div><i>76</i>if __name__ == "__main__":</div><div><i>77</i>    unittest.main()</div></pre></details></article></section></main>
+<script>function showSource(){const item=document.getElementById(location.hash.slice(1));if(item&&item.tagName==="DETAILS"){item.open=true;item.scrollIntoView()}}window.addEventListener('hashchange',showSource);showSource()</script></html>
