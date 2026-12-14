@@ -1,0 +1,50 @@
+{
+  "arguments": {
+    "demo": false,
+    "frames": 500,
+    "snr": [
+      4.5,
+      6.0,
+      8.0,
+      9.0,
+      10.0,
+      12.0,
+      15.0,
+      20.0
+    ],
+    "workers": 3,
+    "seed": 67301,
+    "out": "results\\rx4",
+    "initial": 0,
+    "first": 0,
+    "if_hz": 7975000.0,
+    "bt": 0.4,
+    "span": 4,
+    "sps": 8,
+    "ratio": 448,
+    "stages": 3,
+    "mode": "joint"
+  },
+  "config": {
+    "rate": 9600,
+    "sps": 8,
+    "ratio": 448,
+    "stages": 3,
+    "if_hz": 7975000.0,
+    "bandwidth": 25000.0,
+    "bt": 0.4,
+    "span": 4,
+    "initial": 0,
+    "first": 0,
+    "delay_min": 0.003,
+    "delay_max": 0.0117,
+    "max_cfo": 4500.0
+  },
+  "numpy": "2.3.5",
+  "python": "3.12.16",
+  "sample_rates": [
+    76800,
+    34406400
+  ],
+  "rx_fs": 38400
+}

@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>逐步观察差分 Viterbi</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f1f5f5;color:#193748;font:16px/1.65 "Microsoft YaHei",sans-serif}
+main{max-width:1080px;margin:32px auto;padding:0 20px}
+header{background:#103648;color:#fff;border-radius:16px 16px 0 0;padding:24px 30px}
+h1{font-size:clamp(22px,3.3vw,32px);margin:6px 0}
+header span{color:#89ead8;font-size:14px;font-weight:bold;letter-spacing:1.5px}
+header p{color:#cfe1e9;margin:0}
+section{background:white;border-bottom:1px solid #dce5e7;padding:20px 28px}
+section:last-child{border-radius:0 0 16px 16px}
+nav,.controls,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+nav{margin-top:14px}
+button,select{font:inherit;color:inherit;padding:6px 12px;border:1px solid #b2c6ca;border-radius:7px;background:#fff;cursor:pointer}
+button:hover,select:hover{background:#e6f2f1}button:disabled{opacity:.45;cursor:default}
+input{accent-color:#097966}input[type=range]{flex:1 1 140px;min-width:135px}
+#reset{color:#047460;border-color:#83bfb2;margin-left:auto}
+h2{font-size:18px;margin:0 0 12px}b,output{font-weight:700;color:#006e5e}
+.small{font-size:14px;color:#526778}
+code,td,output{font-variant-numeric:tabular-nums}
+.cols{display:grid;grid-template-columns:1fr 65px minmax(174px,25%);align-items:center}
+.card{border:1px solid #cfdbde;background:#f8fafb;border-radius:10px;padding:14px 18px;margin:6px 0}
+.card.win{border-color:#41a18e;background:#eaf8f4}.card p{margin:3px 0 0}.card .tag{float:right;color:#657b85;font-weight:600}
+.win .tag{color:#007463}.arrow{font-size:36px;text-align:center;color:#a3b4bd}.arrow.win{color:#067966}
+.target{grid-column:3;grid-row:1/3;text-align:center;background:#16384b;color:white;border-radius:10px;padding:17px 8px}
+.target strong{display:block;font:700 28px monospace;letter-spacing:4px;color:#91ead7;margin:8px 0}
+#explain{padding:12px 16px;background:#eff5fa;color:#23485f;border-radius:8px;margin:14px 0 0}
+.strip{display:grid;grid-template-columns:repeat(9,1fr);gap:5px;margin:12px 0}
+.strip button{padding:7px 1px;font-size:14px;text-align:center}
+.strip button span{display:block;font-size:12px}.strip .active{background:#126c63;color:white}
+#context{color:#526778}p{margin:8px 0}
+@media(max-width:700px){main{padding:0 10px;margin:10px auto}section,header{padding:16px}.cols{display:block}.arrow{display:none}.strip{grid-template-columns:repeat(5,1fr)}.tag{font-size:13px}}
+</style>
+<main>
+<header><span id="mode"></span>
+<h1>为什么这条路径能留下来？</h1>
+<p>选择一个电平下标和目标状态，把两条入边的历史累计分与本次分支分相加，再比较总分。</p></header>
+<section>
+<div class="controls"><button id="prev">上一步</button><output id="k"></output>
+<input id="slider" aria-label="新电平下标" type="range" min="4" max="255" value="43">
+<button id="next">下一步</button></div>
+<nav><label>目标状态 <select id="state"></select></label>
+<label><input id="follow" type="checkbox" checked> 跟随最终路径</label>
+<button id="reset">回到示例 k = 43</button></nav>
+</section>
+<section>
+<h2>01　两条入边竞争</h2>
+<div id="context"></div>
+<div class="cols">
+<div id="low" class="card"></div><div id="upArrow" class="arrow">↘</div>
+<div class="target" id="target"></div>
+<div id="high" class="card"></div><div id="downArrow" class="arrow">↗</div>
+</div>
+<div id="explain" aria-live="polite"></div>
+</section>
+<section>
+<h2>02　整帧回溯走过的状态</h2>
+<p class="small">每列从上到下为电平下标 k、回溯状态编号、输出的 NRZI 电平。点击某列查看对应时刻的竞争。</p>
+<div class="strip" id="path"></div>
+<p id="decision"></p>
+<p class="small">前四个电平构成初态。从下标 k=4 起开始判决，最初几步部分前驱还不可达。平局时取较小的前驱编号。所有选择都用未舍入值计算。</p>
+</section>
+</main>
+<script id="dataset" type="application/json">__TRELLIS_DATA__</script>
+<script>
+const data = JSON.parse(document.getElementById('dataset').textContent);
+const el = id => document.getElementById(id);
+const binary = (value, width) => value.toString(2).padStart(width,"0");
+const scoreText = value => Number.isFinite(value) ? value.toFixed(5) : "不可达";
+const first = data.memory;
+const last = first + data.scores.length - 1;
+el("mode").textContent = "AIS　/　" + data.mode + "　·　16 状态　·　32 分支";
+el("slider").max = last;
+for (let j=0; j<data.states; j++) {
+    el("state").add(new Option(j+"  ("+binary(j,4)+")", j));
+}
+
+// 分支编号的低四位给目标，去掉最后一位得到前驱。null 表示尚未到达。
+function candidate(row, branch) {
+    const source = Math.floor(branch/2);
+    const old = data.history[row][source];
+    const local = data.scores[row][branch];
+    return {source, branch, old, local, total:old===null ? -Infinity : old+local};
+}
+function drawCard(id, arrow, edge, win) {
+    el(id).className = win ? "card win" : "card";
+    el(arrow).className = win ? "arrow win" : "arrow";
+    const tag = edge.old===null ? "不可达" : (win ? "保留" : "淘汰");
+    el(id).innerHTML = '<span class="tag">'+tag+'</span>前驱 '+edge.source+'（'+binary(edge.source,4)+'）'
+        +' → 分支 '+edge.branch+'（'+binary(edge.branch,5)+'）'
+        +'<p>历史 '+scoreText(edge.old)+' ＋ 分支 '+scoreText(edge.local)+'</p>'
+        +'<div>累计得分　<strong>'+scoreText(edge.total)+'</strong></div>';
+}
+function go(value) {
+    el("slider").value = Math.max(first, Math.min(last,value));
+    render();
+}
+function render() {
+    const k = Number(el("slider").value);
+    const row = k-first;
+    const finalTarget = data.path[row+1];
+    if (el("follow").checked) el("state").value = finalTarget;
+    const target = Number(el("state").value);
+    const a = candidate(row,target);
+    const b = candidate(row,target+data.states);
+    const best = a.total>=b.total ? a : b;
+    const valid = Number.isFinite(best.total);
+    el("k").textContent = "k = "+k;
+    el("prev").disabled = k===first;
+    el("next").disabled = k===last;
+    el("context").textContent = "分数表行下标 "+row+"，两条入边都追加电平 "+(target%2)+"。";
+    drawCard("low","upArrow",a,valid && best===a);
+    drawCard("high","downArrow",b,valid && best===b);
+    el("target").innerHTML = "目标状态 "+target+"<strong>"+binary(target,4)+"</strong>累计分数<br>"+scoreText(best.total);
+    let message;
+    if (!valid) message="两个前驱均不可达。请切换状态，或勾选“跟随最终路径”。";
+    else if (a.old===null || b.old===null) message="只有一个前驱可达，保留前驱 "+best.source+"。";
+    else {
+        message="保留前驱 "+best.source+"。";
+        if (best.local < Math.max(a.local,b.local)) message+="它当步的分支分较低，但历史累计优势使总分更高。";
+        else if (a.total===b.total) message+="总分相同，按约定选择低编号前驱。";
+        else message+="它的累计分数领先 "+scoreText(Math.abs(a.total-b.total))+"。";
+    }
+    if (valid) message+= target===finalTarget ? " 该状态在最终路径上。" : " 该状态在本步保留，但未出现在最终回溯路径上。";
+    el("explain").textContent = message;
+
+    // 在最终路径上取相邻两电平做 NRZI 逆变换。
+    el("path").replaceChildren();
+    const left = Math.max(first,Math.min(k-4,last-8));
+    for(let t=left; t<left+9; t++) {
+        const s = data.path[t-first+1];
+        const button = document.createElement("button");
+        button.className = t===k ? "active" : "";
+        button.innerHTML="<span>k="+t+"</span>状态 "+s+"<span>电平 "+(s%2)+"</span>";
+        button.onclick=()=>{el("follow").checked=true;go(t);};
+        el("path").appendChild(button);
+    }
+    const before=data.path[row]%2;
+    const now=finalTarget%2;
+    el("decision").textContent="最终路径在 k="+k+" 时到达状态 "+finalTarget+"，上一个电平为 "+before+
+        "，当前电平为 "+now+"。"+(before===now?"电平未变，解为数据 1。":"电平翻转，解为数据 0。");
+}
+el("prev").onclick=()=>go(Number(el("slider").value)-1);
+el("next").onclick=()=>go(Number(el("slider").value)+1);
+el("slider").oninput=render;
+el("state").onchange=()=>{el("follow").checked=false;render();};
+el("follow").onchange=render;
+el("reset").onclick=()=>{el("follow").checked=true;go(43);};
+render();
+</script>
+</html>

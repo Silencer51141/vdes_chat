@@ -1,0 +1,74 @@
+{
+  "arguments": {
+    "frames": 5000,
+    "noise": 50000,
+    "workers": 6,
+    "seed": 67302,
+    "out": "results\\rx4",
+    "snr": [
+      4.5,
+      6.0,
+      8.0,
+      9.0,
+      10.0,
+      12.0,
+      15.0,
+      20.0
+    ]
+  },
+  "config": {
+    "rate": 9600,
+    "sps": 8,
+    "ratio": 448,
+    "stages": 3,
+    "if_hz": 7975000.0,
+    "bandwidth": 25000.0,
+    "bt": 0.4,
+    "span": 4,
+    "initial": 0,
+    "first": 0,
+    "delay_min": 0.003,
+    "delay_max": 0.0117,
+    "max_cfo": 4500.0
+  },
+  "python": "3.12.16",
+  "numpy": "2.3.5",
+  "factor": 15.0,
+  "cap": 0.01,
+  "guard": 32,
+  "train": 32,
+  "variants": {
+    "fine4": [
+      "fine",
+      null
+    ],
+    "peak4": [
+      "peak",
+      null
+    ],
+    "integer4": [
+      "integer",
+      null
+    ],
+    "fine1": [
+      "fine",
+      3
+    ],
+    "peak1": [
+      "peak",
+      3
+    ],
+    "phase0": [
+      "fine",
+      0
+    ],
+    "phase1": [
+      "fine",
+      1
+    ],
+    "phase2": [
+      "fine",
+      2
+    ]
+  }
+}

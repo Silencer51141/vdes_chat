@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AIS 四倍符号速率接收机 | 检测、同步与解调评估</title>
+<style>
+$style
+body{line-height:1.8}header{padding:clamp(18px,4vw,46px);background:linear-gradient(115deg,#092637,#12465a)}
+nav,.switch{display:flex;flex-wrap:wrap;gap:8px 20px;margin:18px 0}a{color:#006c65;text-underline-offset:4px}
+section{margin-top:32px;scroll-margin-top:20px}h2{border-top:1px solid #ccdbdf;padding-top:22px}
+section h3{margin:20px 0 6px}article h3{margin:0 0 12px}button{padding:7px 14px;background:#fff;color:#12465a;border:1px solid #a3bac2;border-radius:6px;font-weight:bold;cursor:pointer}
+button[aria-pressed=true]{color:white;background:#007568;border-color:#007568}.switch{gap:8px}
+.kpi{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin-top:25px}
+.kpi div{border-top:1px solid #65949e;padding-top:12px}.kpi em{display:block;color:#86edcf;font:600 clamp(22px,4vw,38px)/1.3 Arial}
+pre,code,.eq{font-family:Consolas,"Microsoft YaHei",monospace}pre{color:#def7f2;background:#102f40;padding:20px;border-radius:9px;font-size:14px;overflow:auto;line-height:1.65}
+.eq{color:#174659;background:#e1edee;padding:12px 18px;border-left:3px solid #248c83;overflow-wrap:anywhere}
+#comparison td:nth-child(5),#details tbody tr:first-child{color:#00645e;background:#dff5ee;font-weight:bold}
+.note{border-left:4px solid #be6c20;padding:10px 15px;background:#fff7e9}footer{margin-top:30px;color:#496177}
+@media(max-width:650px){.kpi{grid-template-columns:1fr;gap:8px}.kpi div{display:flex;align-items:center;justify-content:space-between;gap:8px}td,th{padding:8px}}
+@media print{nav,.switch{display:none}header{background:white;color:#173047}header p,header b,.kpi em{color:#007568}pre{white-space:pre-wrap;color:#173047;background:white}table{white-space:normal}h3{break-after:avoid}}
+</style></head>
+<body><main>
+<header><b>AIS　/　GMSK　·　接收机设计与验证</b>
+<h1>四倍符号速率接收机</h1>
+<p>9,600 Bd　·　38.4 kHz 复基带　·　差分自相关检测　·　联合差分非相干 Viterbi</p>
+<p>以下三组误包率来自 $db dB 的同批 $n 帧。检测和频偏估计保持一致，分别考察定时修正和解调采样率的影响。</p>
+<div class="kpi"><div><em>$peak</em>直接用差分峰 · 4 点 PER</div><div><em>$base</em>前馈分数定时 · 4 点 PER</div><div><em>$single</em>前馈分数定时 · 1 点 PER</div></div>
+</header>
+<nav><a href="#comparison">01　方案选择</a><a href="#detect">02　检测与虚警</a><a href="#sync">03　估频与定时</a><a href="#demod">04　解调与耗时</a><a href="#results">05　仿真统计</a><a href="#usage">06　调用与复现</a></nav>
+<section id="comparison"><h2>01　前馈定时值得保留，解调建议维持 4 点</h2>
+<p>差分峰已经给出整帧的粗起点。增加前馈分数定时后，$db dB 的定时均方根误差从 $peak_rms μs 变为 $rms μs。
+只把相关峰修正到最近的整数样点，误包率仍有 $integer。分数定时相对直接用峰值救回 $wins 包，另有 $losses 包由正确变为错误。</p>
+<p>同一组数据中，原八倍速整条链路的 PER 为 $old。它沿用联合时频粗搜并假定一定有帧，所以这个对照同时包含同步方法和采样率的变化。四点与单点解调的配对对照则固定了前端、检测、频偏和定时。</p>
+<div class="grid">$curves</div>
+<p><small>横轴为 Es/N₀，纵轴为对数刻度。零事件单独标在虚线下。将鼠标停在观测点上可查看数值。</small></p>
+<h3>不同方案的整包误包率</h3>
+$compare
+<p><small>“1 点 · 差分峰”用粗起点和每符号末点。“1 点 · 末点”使用前馈分数定时。两者均在平滑后才降速。</small></p>
+</section>
+<section id="detect"><h2>02　如何从噪声中检出帧头</h2>
+<h3>先把接收样点放到 4Rs 网格</h3>
+<p>发射端在 76.8 kHz 上生成 BT=0.4 的 GMSK，三级 CIC 插值 448 倍得到 34.4064 MHz 实采样率，载波为 7.975 MHz。接收端混频和 CIC 抽取后仍为 76.8 kHz。默认用 65 抽头 Kaiser 窗低通，截止频率 15.84 kHz，居中滤波并按 2 抽取。调制器先累加后输出，因此保留原网格索引 1、3、5…，对应新模板的 ¼T、½T、¾T、T。每个完整时隙从 2,048 点变为 1,024 点。</p>
+<h3>用已知前缀作加权差分自相关</h3>
+<p>仿真双方约定上升段的 8 个零、24 位训练和 8 位起始标志已知。将这 40 位 NRZI 编码并生成 GMSK 参考，两端各裁去半个符号，留下 156 点。对接收序列和模板都做 1T 延迟共轭积，模板差分再去均值，以减弱恒定相位增量的影响。</p>
+<div class="eq">D[n] = y[n+4] y*[n]　　q[n] = s[n+4] s*[n] − mean(s[n+4] s*[n])<br>
+P(k) = |Σ D[k+2+n] q*[n]|² / (Σ |D[k+2+n]|² · Σ |q[n]|²)，n = 0…151</div>
+<p>初相在乘积中抵消，恒定频偏只贡献公共相位 2πΔfT。对相关求模后可以定位，不需要逐频率搜索。偏移 2 点补回模板左端裁剪量。单突发窗口在 3 至 11.7 ms 对应的整数候选区内仅检查最强峰。</p>
+<h3>带上限的单元平均 CFAR</h3>
+<p>在候选点两侧各跳过 32T 以减轻周期性旁峰污染，再各取 32T 的归一化功率作为参考。边界按实际可用单元平均。参考区可能落在本帧载荷上，因此对背景均值设上限 0.010。默认门限最高为 0.15，超过上限时门限不再随背景升高。</p>
+<div class="eq">k₀ = arg max P(k)　　η(k₀) = $alpha × min(参考功率均值, 0.010)　　P(k₀) &gt; η(k₀) 才进入估频</div>
+<p>保护区和倍率按本模型试算选定。相邻候选的样点高度重叠，带限噪声也有相关性，不能从独立指数分布公式直接保证恒虚警。这里按完整搜索窗统计虚警，重新设置带宽、搜索范围或训练序列后需要重新标定。</p>
+<div class="grid">$profiles</div>
+<h3>门限倍率对空窗虚警和有帧触发的影响</h3>
+<p>独立生成 $noise 个纯噪声窗口，按 0、10、20 dB 三种等效噪声功率循环，未叠加信号。默认倍率 $alpha 触发 $false_count 次，窗口虚警率 <strong>$false</strong>。右侧各信噪比列是有帧窗口的过门限比例，仍可能选错位置。只有默认倍率参与后续误包率统计。</p>
+$gates
+</section>
+<section id="sync"><h2>03　用 M&amp;M 估频，再做一次前馈定时</h2>
+<h3>去调制与频率估计</h3>
+<p>从 k₀+2 开始取出已知段，与本地参考共轭相乘得到 z。把剩余旋转近似视为复单音，使用 Mengali–Morelli 方法。设 L=156，M=78，R[m] 为 z 跨 m 个样点的共轭积之和。相邻延迟自相关的相角差给出每样点的旋转量。</p>
+<div class="eq">wₘ = (L−m)(L−m+1) − M(L−M)<br>
+Δf̂ = Fs/(2π) · Σ wₘ arg(R[m] R*[m−1]) / Σ wₘ，m = 1…M</div>
+<p>Fs 为 38,400 Hz，估计结果限制在 ±4,500 Hz。默认接收器只做这一次频偏估计。M&amp;M 在这里指频偏估计器。</p>
+<h3>已知序列辅助的前馈定时</h3>
+<p>将参考按估计频偏旋转，在粗位置附近 ±1T 逐点计算归一化复相关模平方 C。取最大点 i，用左右邻点拟合抛物线。边界缺邻点或曲率无效时保留整数峰，分数修正限制在 ±0.5 个样点。</p>
+<div class="eq">δ = (C[i+1] − C[i−1]) / {2(2C[i] − C[i−1] − C[i+1])}　　起点 = i + δ</div>
+<p>用四点三次 Lagrange 插值一次性取出 256T，再反向旋转补频偏。该算法不需要判决反馈或环路收敛。对照组 peak 直接用 k₀，integer 保留 i，fine 使用 i+δ。三组共用差分检测和 M&amp;M 估计。若帧内存在采样钟漂移，单个起点不能持续校正，需另测跟踪方案。</p>
+</section>
+<section id="demod"><h2>04　联合差分解调保留了哪些信息</h2>
+<p>接收 IQ 与 32 条局部分支模板经过相同的 BT=0.55 高斯平滑。每个分支对应连续五个 NRZI 电平，用中间三个符号 a、b、d 计算两组 1T 和一组 2T 差分。观测保留幅度，模板采用单位模相位路径。对差分观测与对应差分模板作复内积并取实部。</p>
+<div class="eq">λ = ½ Re〈ba*, q₁〉 + ½ Re〈db*, q₂〉 + Re〈da*, q₃〉</div>
+<p>相邻窗口共享 1T 项，内部各计一半，首末行补足边界项。常相位在差分中抵消。16 状态网格从前四个已知电平出发，经过 252 步加比选和回溯，再逆 NRZI、查标志、去填充并校验 CRC。</p>
+<p>单点方案在 4Rs 平滑后对接收信号和模板同步抽取一列，随后按 Rs 计算差分和分支分数。预试验选择第 4 列，以下同时给出全部四个相位。单点只保留一个时刻的相位变化，失去了另外三个时刻的联合证据。结论限于这一平滑器和单相抽取方法。</p>
+<h3>切换 Es/N₀ 查看逐帧配对结果</h3>
+<div class="switch" role="group" aria-label="信噪比">$buttons</div>
+<div id="details">$panels</div>
+<p><small>默认方案为 4 点分数定时。最后两列只统计双方包判决一对一错的帧。¼T 至末点各列均使用分数定时。</small></p>
+<h3>运算代价</h3>
+<p>普通分支的模板复乘数从 4 点的 12 项降为单点的 3 项，状态数、回溯长度、同步和接收滤波均不变。下表从 CIC 输出 IQ 开始计时，包含验帧，排除波形生成、信道和中频前端。固定种子 42 的 8 dB 帧，单进程预热后交错执行 15 组，每组每方案 50 次，记录组内单帧均值的中位数及范围。</p>
+$timing
+<p><small>这是当前机器和 NumPy 实现的耗时，不能直接换算为硬件资源占用。建议优先保留 4 点的可靠性，算力受限时再根据目标 PER 做取舍。</small></p>
+</section>
+<section id="results"><h2>05　仿真条件与完整统计</h2>
+<p>每帧随机生成满足填充预算的 168 位载荷。时延在 3 至 11.7 ms、频偏在 ±4,500 Hz、初相在 ±π 之间独立均匀抽取，帧内恒定。噪声为 25 kHz 带限白高斯噪声。每个等效窗口按种子、信噪比和帧号派生随机流，同一帧的所有方案共享 IQ。等效前端计算双 CIC 响应，忽略负频镜像。独立实中频实验直接生成、传播和接收高速实波形。</p>
+<p>拒检为未过门限，失锁指已检出且定时误差达到半个符号。PER 分母为全部帧，计入拒检、结构错误、CRC 失败和 CRC 通过但载荷不符。BER 按已检出帧的 168 个发送载荷位置统计，包含验帧失败包。定时和频偏均列已检出帧的 RMSE，含失锁。概率区间使用双侧 95% Wilson 法。</p>
+<h3>四点分数定时 · 等效链路共 $total 帧</h3>$stats
+<p class="note">低信噪比下，少数错峰会显著拉高定时 RMSE。过门限后仍需通过帧结构与 CRC 检查。高信噪比各档的零错包只表示本次样本中未观察到错误，请同时查看区间上限。</p>
+<h3>四点分数定时 · 实中频共 $real_total 帧</h3>$real
+<p>此模型每窗至多一个突发，均使用已知上升段。尚未验证多径、同频碰撞、未知上升段、采样钟漂移和实测海上干扰。</p>
+</section>
+<section id="usage"><h2>06　函数调用与复现实验</h2>
+<h3>从发射到验帧</h3>
+<pre>import numpy as np
+from ais import Config, Channel
+from ais.frame import generate_payload
+from ais.link import transmit, receive, receive_baseband, frontend
+from ais.channel import propagate
+from ais.wave import to_four
+
+c = Config()
+rng = np.random.default_rng(42)
+tx = transmit(generate_payload(rng), c)
+x = propagate(tx, Channel(8, 0.00731, -3900, 1.7), rng)
+rx = receive(x, c)
+print(rx.sync.score, rx.sync.threshold, rx.check.reason)
+if rx.sync.detected:
+    print(rx.delay_s, rx.sync.cfo)
+if rx.check.ok:
+    print(rx.check.payload)
+
+raw = frontend(x, c)                 # 76.8 kHz CIC 输出
+y, grid = to_four(raw, c)           # 38.4 kHz
+a = receive_baseband(y, grid)       # 4 点联合度量
+b = receive_baseband(y, grid, strategy="peak")
+d = receive_baseband(y, grid, phase=3)  # 末点，1 点联合度量</pre>
+<p><code>receive_baseband(raw, c)</code> 自动转换网格。外部已有 38.4 kHz IQ 可传 <code>Config(sps=4, ratio=896)</code>，窗口需覆盖搜索区、参考单元和完整时隙。<code>grid</code> 仅作同步与解调网格，实中频前端始终传原始配置。默认 <code>mode="joint", method="mm", strategy="fine", phase=None, factor=$alpha</code>。拒检时 <code>check.reason</code> 为 <code>no_detection</code>，位数组为空，频偏和时延无效。</p>
+<p><code>ais.sync.detection_profile(y, grid)</code> 返回候选索引、功率、参考均值。<code>acquire</code> 判门限，<code>feedforward</code> 估频与定时，<code>synchronize</code> 组合两者。<code>sync.start</code> 单位是 4Rs 样点，<code>rx.delay_s</code> 单位为秒。<code>compensate</code> 输出切帧 IQ，<code>ais.viterbi.branch_metrics</code> 返回 252×32 分支表。</p>
+<h3>在项目根目录执行</h3>
+<pre>python -m unittest discover -s tests -v
+python main_rx4.py --frames $n_plain --noise $noise_plain --workers $workers --seed $seed --snr $snr --out runs/rx4
+python main_ais.py --frames $n_real --workers $real_workers --seed $real_seed --snr $real_snr --out runs/rx4
+python bench_rx4.py runs/rx4
+python make_rx4_report.py runs/rx4</pre>
+<footer>Python $python　·　NumPy $numpy　·　数据文件为 paired.csv、detection.csv、ais_if.csv、timing.csv。study.json 与 ais_if.json 记录运行参数。此页可独立离线阅读。</footer>
+</section></main>
+<script>
+const controls = document.querySelectorAll(".switch button")
+controls.forEach(button => button.addEventListener("click", () => {
+  controls.forEach(item => {
+    item.setAttribute("aria-pressed", String(item === button))
+    document.getElementById(item.getAttribute("aria-controls")).hidden = item !== button
+  })
+}))
+</script></body></html>

@@ -1,0 +1,47 @@
+test_band_noise_and_esn0 (test_ais.DSP.test_band_noise_and_esn0)
+分别检查带外能量和带内功率，有限样本下允许功率随机波动。 ... ok
+test_cic_direct_fir (test_ais.DSP.test_cic_direct_fir)
+显式插零和完整卷积是易理解的基准，用来核对多相实现。 ... ok
+test_estimators_and_interpolator (test_ais.DSP.test_estimators_and_interpolator)
+先用无噪声纯音验证估频，再用三次多项式验证插值。 ... ok
+test_gaussian_and_msk (test_ais.DSP.test_gaussian_and_msk)
+检查直流增益、对称性、3 dB 频率及稳态每符号相移 π/2。 ... ok
+test_phase_and_residual_frequency (test_ais.DSP.test_phase_and_residual_frequency)
+恒定相位不应改变差分打分，并用非零残差核对判决。 ... ok
+test_traceback_against_exhaustive (test_ais.DSP.test_traceback_against_exhaustive)
+短网格只有 2 的 8 次方条路径，可逐条枚举核对最大分数。 ... ok
+test_transition_table (test_ais.DSP.test_transition_table)
+逐状态查两条前驱，并把已知序列按四位滑窗转换成状态号。 ... ok
+test_real_fast_same_noise (test_ais.EndToEnd.test_real_fast_same_noise)
+给两条链路相同的噪声频点，比较全部 IQ 和解调结果。 ... ok
+test_real_if_four_corners (test_ais.EndToEnd.test_real_if_four_corners)
+组合两端时延与正负最大频移，同时覆盖两种初态和训练首位。 ... ok
+test_seed_reproduction (test_ais.EndToEnd.test_seed_reproduction)
+重复完全相同的帧号范围，计数及同步统计必须可复现。 ... ok
+test_crc_vector_and_residue (test_ais.Protocol.test_crc_vector_and_residue)
+已知串可以排除发送接收同时写错、却在自测中碰巧通过的情形。 ... ok
+test_failure_reasons (test_ais.Protocol.test_failure_reasons)
+每次只翻转一处，确认接收端给出对应的失败原因。 ... ok
+test_nrzi (test_ais.Protocol.test_nrzi)
+分别从初态 0、1 开始，先看参考电平，再检查逆变换。 ... ok
+test_random_packets (test_ais.Protocol.test_random_packets)
+独立核对头、尾、载荷和所有五种合法填充长度。 ... ok
+test_stuff_edges (test_ais.Protocol.test_stuff_edges)
+重点测连续十个 1、末尾缺填充零及超出时隙预算。 ... ok
+test_cfar_scale_and_gate (test_rx4.Receiver4.test_cfar_scale_and_gate) ... ok
+test_grid_and_phase_convention (test_rx4.Receiver4.test_grid_and_phase_convention) ... ok
+test_joint_equals_sum_of_four_phases (test_rx4.Receiver4.test_joint_equals_sum_of_four_phases) ... ok
+test_noiseless_timing_and_rate (test_rx4.Receiver4.test_noiseless_timing_and_rate) ... ok
+test_reject_and_denominators (test_rx4.Receiver4.test_reject_and_denominators) ... ok
+test_study_matches_public_receiver (test_rx4.Receiver4.test_study_matches_public_receiver) ... ok
+test_demo_matches_public_chain (test_teaching.TeachingTests.test_demo_matches_public_chain)
+以相同种子运行演示与正式收发接口，逐步核对位流、波形和判决。 ... ok
+test_manual_branch_scores (test_teaching.TeachingTests.test_manual_branch_scores)
+使用另一组参数，逐条核对 32 个分支的 1T、2T 及联合分数。 ... ok
+test_walk_matches_fast_trellis (test_teaching.TeachingTests.test_walk_matches_fast_trellis)
+比较两种回溯算法。全零分数表还可以验证平局时是否选择相同前驱。 ... ok
+
+----------------------------------------------------------------------
+Ran 24 tests in 0.823s
+
+OK
